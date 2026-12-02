@@ -95,7 +95,7 @@ const tr = (r) => r.startsWith("Defender:") ? "كشفه Defender: " + r.slice(9)
   : r.includes("double extension") ? "برنامج متنكر كمستند"
   : r.includes("downloaded") ? "بلا ناشر معروف ومحمّل من الإنترنت"
   : r.includes("modified after") ? "عُدّل بعد توقيعه الأصلي"
-  : r.includes("replaces a Windows") ? "مكتبة تحل محل ملف من Windows (شائعة في الكراك والتعديلات، وفي الفيروسات)"
+  : r.includes("replaces a Windows") ? "مكتبة تحل محل ملف من Windows: غالباً كراك أو تعديل للعبة، وأحياناً فيروس"
   : r.includes("unsigned") ? "بلا ناشر معروف"
   : r.includes("text-direction") ? "اسم فيه رموز خفية"
   : r.includes("rarely") ? "نوع ملف نادراً ما يكون سليماً" : r;
