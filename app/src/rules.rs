@@ -179,7 +179,8 @@ mod tests {
     #[test]
     #[ignore]
     fn live_rules() {
-        let roots = [r"C:\Program Files", r"C:\Program Files (x86)", r"C:\Users\wo44d\AppData", r"C:\Users\wo44d\Downloads", r"D:\"];
+        let home = std::env::var("USERPROFILE").unwrap();
+        let roots = [r"C:\Program Files".to_string(), r"C:\Program Files (x86)".into(), format!(r"{home}\AppData"), format!(r"{home}\Downloads"), r"D:\".into()];
         let (mut n, mut flagged, mut unsigned) = (0, 0, 0);
         let mut stack: Vec<std::path::PathBuf> = roots.iter().map(Into::into).collect();
         while let Some(d) = stack.pop() {
