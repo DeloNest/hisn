@@ -1,7 +1,8 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
 mod protect;
 mod system;
+mod audit;
 mod watch;
 
 use hush::{clean, diag, throttle, tweaks, util::*};
@@ -46,10 +47,12 @@ pub struct Settings {
     pub auto_quarantine: bool,
     /// The first-run scan was done (or skipped).
     pub setup: bool,
+    /// Programs the user chose to ease while playing, beyond the categories (lower-case exe names).
+    pub extra: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), clean_auto: false, watch: true, auto_quarantine: true, setup: false }
+        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), clean_auto: false, watch: true, auto_quarantine: true, setup: false, extra: vec![] }
     }
 }
 
@@ -554,6 +557,10 @@ fn save_settings(app: AppHandle, value: Settings, autostart: bool) -> Res<()> {
     let known: Vec<&str> = throttle::CATEGORIES.iter().map(|(c, _)| *c).collect();
     let mut v = value;
     v.cats.retain(|c| known.contains(&c.as_str()));
+    // Only plain program names; the guard still refuses games, anti-cheat and Windows.
+    v.extra = v.extra.iter().map(|x| x.to_lowercase()).filter(|x| x.ends_with(".exe") && !x.contains(['\\', '/']) && x.len() < 80).collect();
+    v.extra.sort();
+    v.extra.dedup();
     {
         let _l = lock();
         save_json(&appdir()?.join("settings.json"), &v)?;
@@ -618,8 +625,8 @@ fn main() {
         .manage(ArtCache(Mutex::new(Default::default())))
         .invoke_handler(tauri::generate_handler![
             snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
-            protect::defender, protect::allowed_threats, protect::reveal, protect::open_security,
-            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated
+            protect::defender, protect::defender_update, protect::allowed_threats, protect::reveal, protect::open_security,
+            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated, system::sys_disable_startup
         ])
         .setup(|app| {
             let h = app.handle().clone();

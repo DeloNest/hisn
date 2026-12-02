@@ -105,14 +105,38 @@ pub fn view(app: &AppHandle) -> Res<View> {
     Ok(View { quarantine: quarantine::list()?, running, watching })
 }
 
-/// None when Windows could not tell us.
+#[derive(Serialize, Default)]
+pub struct DefenderState {
+    /// None when Windows could not tell us.
+    rtp: Option<bool>,
+    /// Days since the threat definitions were updated.
+    age: Option<u32>,
+    tamper: Option<bool>,
+}
 #[tauri::command(async)]
-pub fn defender() -> Option<bool> {
-    let o = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", "(Get-MpComputerStatus).RealTimeProtectionEnabled"]).creation_flags(NO_WINDOW).output().ok()?;
-    match String::from_utf8_lossy(&o.stdout).trim() {
-        "True" => Some(true),
-        "False" => Some(false),
+pub fn defender() -> DefenderState {
+    let s = "$s=Get-MpComputerStatus; \"$($s.RealTimeProtectionEnabled)|$($s.AntivirusSignatureAge)|$($s.IsTamperProtected)\"";
+    let Ok(o) = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", s]).creation_flags(NO_WINDOW).output() else { return DefenderState::default() };
+    let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    let f: Vec<&str> = t.split('|').collect();
+    let b = |x: Option<&&str>| match x.map(|v| v.trim()) {
+        Some("True") => Some(true),
+        Some("False") => Some(false),
         _ => None,
+    };
+    DefenderState { rtp: b(f.first()), age: f.get(1).and_then(|v| v.trim().parse().ok()), tamper: b(f.get(2)) }
+}
+/// Fresh threat definitions from Microsoft.
+#[tauri::command(async)]
+pub fn defender_update(app: AppHandle) -> Res<()> {
+    let exe = PathBuf::from(std::env::var_os("ProgramFiles").ok_or("ProgramFiles")?).join(r"Windows Defender\MpCmdRun.exe");
+    let o = Command::new(exe).arg("-SignatureUpdate").creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+    if o.status.success() {
+        log(&app, "info", "حُدّثت تعريفات Defender", Path::new(""));
+        Ok(())
+    } else {
+        let _ = Command::new("explorer.exe").arg("windowsdefender://threat").spawn();
+        Err("تعذّر التحديث من هنا. فتحنا «أمان Windows»: اضغط «التحقق من التحديثات».".into())
     }
 }
 /// Threats the user told Defender to allow: scans stay silent about them everywhere.

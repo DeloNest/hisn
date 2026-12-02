@@ -79,6 +79,7 @@ fn limit_name(l: Limit) -> &'static str {
     match l {
         Limit::Gpu => "كرت الشاشة",
         Limit::Cpu => "المعالج",
+        Limit::Throttle => "حرارة المعالج أو حد الطاقة",
         Limit::Vram => "ذاكرة كرت الشاشة",
         Limit::Ram => "ذاكرة الجهاز",
         Limit::Headroom => "لا شيء، والكرت فيه مجال لجودة أعلى",
@@ -183,7 +184,7 @@ fn ease(st: &mut St, procs: &[Proc], s: &Settings, dirs: &[String]) -> usize {
     if !s.throttle {
         return 0;
     }
-    let allowed = |n: &str| throttle::category_of(n).is_some_and(|c| s.cats.iter().any(|x| x == c));
+    let allowed = |n: &str| throttle::category_of(n).is_some_and(|c| s.cats.iter().any(|x| x == c)) || s.extra.iter().any(|x| x == n);
     let mut fresh = vec![];
     for p in procs {
         if st.failed.contains(&p.pid) || st.j.throttled.iter().any(|e| e.pid == p.pid) || !allowed(&p.lname()) {
@@ -478,6 +479,7 @@ pub fn run(app: AppHandle) {
             if n % 30 == 0 {
                 crate::auto_clean(&app);
                 crate::system::auto_scan(&app);
+                crate::system::watch_persistence(&app);
             }
             n = n.wrapping_add(1);
             let (active, pids, names) = {

@@ -81,6 +81,36 @@ pub fn subkeys(root: HKEY, sub: &str) -> Vec<String> {
     out
 }
 
+/// Every string value of a key: (name, data). Other value types are skipped.
+pub fn values(root: HKEY, sub: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let mut k: HKEY = null_mut();
+    unsafe {
+        if RegOpenKeyExW(root, wide(sub).as_ptr(), 0, KEY_READ, &mut k) != 0 {
+            return out;
+        }
+        for i in 0.. {
+            let mut name = [0u16; 512];
+            let mut nlen = name.len() as u32;
+            let mut data = vec![0u16; 4096];
+            let mut dlen = (data.len() * 2) as u32;
+            let mut kind = 0u32;
+            let r = RegEnumValueW(k, i, name.as_mut_ptr(), &mut nlen, null(), &mut kind, data.as_mut_ptr() as _, &mut dlen);
+            if r == 259 {
+                break;
+            }
+            if r != 0 {
+                continue;
+            }
+            if kind == REG_SZ || kind == REG_EXPAND_SZ {
+                out.push((from_wide(&name[..nlen as usize]), from_wide(&data[..(dlen as usize / 2).min(data.len())])));
+            }
+        }
+        RegCloseKey(k);
+    }
+    out
+}
+
 pub fn qword(root: HKEY, sub: &str, name: &str) -> Option<u64> {
     let (mut v, mut n) = (0u64, 8u32);
     let r = unsafe { RegGetValueW(root, wide(sub).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_QWORD, null_mut(), &mut v as *mut u64 as _, &mut n) };

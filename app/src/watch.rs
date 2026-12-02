@@ -69,6 +69,10 @@ pub fn start(app: AppHandle, roots: &[PathBuf]) -> Res<Watch> {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             first = None;
+            // While a game runs, Defender's per-file scans wait; real-time protection still works.
+            while system::gaming(&app) {
+                std::thread::sleep(Duration::from_secs(10));
+            }
             // An extracted archive can bring thousands: the first 200 programs are scanned.
             let items: Vec<PathBuf> = pending.drain().filter(|p| p.is_file() && system::wants(&app, p)).take(200).collect();
             for p in items {
