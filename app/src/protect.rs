@@ -1,7 +1,7 @@
-//! Protection, from Hisn: watched folders scanned with Microsoft Defender, an encrypted
-//! quarantine, and programs run inside an AppContainer with an optional private screen.
+//! Isolation and quarantine: programs run inside an AppContainer with an optional private
+//! screen, and an encrypted quarantine. Scanning and watching live in `system.rs`.
 use crate::{log_at as log, safe, settings, watch};
-use hisn::{container, ops, quarantine, scan::Verdict, screen::{self, Screen}, util::*, zone};
+use hisn::{container, ops, quarantine, scan::Verdict, screen::{self, Screen}, util::*};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -39,7 +39,6 @@ struct Running {
 pub struct Core {
     running: Mutex<Vec<Running>>,
     next: AtomicU32,
-    pub busy: Mutex<Vec<String>>,
     watcher: Mutex<Option<watch::Watch>>,
     guard: AtomicBool,
 }
@@ -86,25 +85,6 @@ pub fn ar(e: String) -> String {
 
 // ---------- views ----------
 #[derive(Serialize)]
-struct FindingView {
-    path: String,
-    bad: bool,
-    level: u8,
-    reasons: Vec<String>,
-}
-#[derive(Serialize)]
-struct ZoneView {
-    path: String,
-    exists: bool,
-    scanned: bool,
-    files: usize,
-    skipped: usize,
-    bad: usize,
-    suspicious: usize,
-    busy: bool,
-    findings: Vec<FindingView>,
-}
-#[derive(Serialize)]
 struct RunView {
     id: u32,
     path: String,
@@ -113,7 +93,6 @@ struct RunView {
 }
 #[derive(Serialize)]
 pub struct View {
-    zones: Vec<ZoneView>,
     quarantine: Vec<quarantine::Item>,
     running: Vec<RunView>,
     watching: bool,
@@ -121,32 +100,9 @@ pub struct View {
 
 pub fn view(app: &AppHandle) -> Res<View> {
     let core = app.state::<Core>();
-    let busy = core.busy.lock().unwrap().clone();
-    let mut zones = vec![];
-    for z in zone::list()? {
-        let r = ops::report(&z)?;
-        let findings: Vec<FindingView> = r
-            .iter()
-            .flat_map(|r| &r.findings)
-            .filter(|f| f.path.exists())
-            .map(|f| FindingView { path: safe(&f.path.to_string_lossy()), bad: f.verdict == Verdict::Malicious, level: f.verdict as u8, reasons: f.reasons.clone() })
-            .collect();
-        let bad = findings.iter().filter(|f| f.bad).count();
-        zones.push(ZoneView {
-            exists: z.is_dir(),
-            scanned: r.is_some(),
-            files: r.as_ref().map_or(0, |r| r.files),
-            skipped: r.as_ref().map_or(0, |r| r.skipped.len()),
-            bad,
-            suspicious: findings.iter().filter(|f| f.level == 1).count(),
-            busy: busy.contains(&key(&z)),
-            findings,
-            path: z.to_string_lossy().into(),
-        });
-    }
     let running = core.running.lock().unwrap().iter().map(|r| RunView { id: r.id, path: r.path.clone(), net: r.net, private: r.private }).collect();
     let watching = core.watcher.lock().unwrap().is_some();
-    Ok(View { zones, quarantine: quarantine::list()?, running, watching })
+    Ok(View { quarantine: quarantine::list()?, running, watching })
 }
 
 /// None when Windows could not tell us.
@@ -181,79 +137,11 @@ pub fn open_security() {
     let _ = Command::new("explorer.exe").arg("windowsdefender://threat").spawn();
 }
 
-// ---------- zones ----------
-#[tauri::command(async)]
-pub fn zone_add(app: AppHandle) -> Res<Option<String>> {
-    let Some(p) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
-    let p = p.into_path().map_err(|e| e.to_string())?;
-    let z = zone::add(&p).map_err(ar)?;
-    log(&app, "info", "أُضيف مجلد محمي", &z);
-    rewatch(&app);
-    Ok(Some(z.to_string_lossy().into()))
-}
-#[tauri::command(async)]
-pub fn zone_remove(app: AppHandle, path: String) -> Res<()> {
-    zone::remove(Path::new(&path)).map_err(ar)?;
-    log(&app, "info", "أُزيل مجلد من الحماية", Path::new(&path));
-    rewatch(&app);
-    Ok(())
-}
-#[tauri::command(async)]
-pub fn zone_scan(app: AppHandle, path: String) -> Res<()> {
-    let p = canon(Path::new(&path)).map_err(ar)?;
-    scan_and_log(&app, &p, true).map_err(ar)
-}
-/// Used by the button and by the watcher.
-pub fn scan_and_log(app: &AppHandle, p: &Path, whole: bool) -> Res<()> {
-    let core = app.state::<Core>();
-    let z = zone::containing(p)?;
-    {
-        let mut b = core.busy.lock().unwrap();
-        if whole && b.contains(&key(&z)) {
-            return Ok(());
-        }
-        b.push(key(&z));
-    }
-    let _ = app.emit("changed", ());
-    let aq = settings().auto_quarantine;
-    let r = if whole { ops::scan_zone(&z, aq) } else { ops::scan_new(p, aq) };
-    {
-        let mut b = core.busy.lock().unwrap();
-        if let Some(i) = b.iter().position(|x| *x == key(&z)) {
-            b.remove(i);
-        }
-    }
-    match r {
-        Ok((r, moved)) => {
-            for m in &moved {
-                match &m.result {
-                    Ok(_) => log(app, "bad", "ملف خبيث نُقل إلى الحجر", &m.path),
-                    Err(e) if e.contains("os error 225") => log(app, "bad", "ملف خبيث منعه Defender، راجعه في أمان Windows", &m.path),
-                    Err(e) => log(app, "bad", &format!("ملف خبيث ولم يُحجر: {}", safe(e)), &m.path),
-                }
-            }
-            for f in &r.findings {
-                if f.verdict == Verdict::Malicious && !moved.iter().any(|m| m.path == f.path) {
-                    log(app, "bad", "ملف خبيث في المجلد، وتشغيله ممنوع", &f.path);
-                }
-            }
-            let s = r.findings.iter().filter(|f| f.verdict == Verdict::Suspicious).count();
-            log(app, if s > 0 && !whole { "warn" } else { "info" }, &format!("انتهى الفحص: {} ملف، {s} مشبوه", r.files), p);
-            Ok(())
-        }
-        Err(e) => {
-            log(app, "warn", "فشل الفحص، والملفات غير مؤكدة", p);
-            Err(e)
-        }
-    }
-}
-
 // ---------- programs ----------
 #[derive(Serialize)]
 pub struct Program {
     path: String,
     name: String,
-    zone: String,
     net: bool,
     write: bool,
     strict: bool,
@@ -263,41 +151,10 @@ pub struct Program {
     added: bool,
 }
 
+/// Flagged programs from the system scan, then programs the user added by hand.
 #[tauri::command(async)]
 pub fn programs() -> Res<Vec<Program>> {
-    let (perms, mut out) = (perms()?, vec![]);
-    for z in zone::list()? {
-        let r = ops::report(&z)?;
-        let mut stack = vec![z.clone()];
-        while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-                let p = e.path();
-                let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-                if is_reparse(&m) {
-                    continue;
-                }
-                if m.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && out.len() < 500 {
-                    let f = r.as_ref().and_then(|r| r.findings.iter().find(|f| same(&f.path, &p)));
-                    let q = perms.get(&key(&p)).cloned().unwrap_or_default();
-                    out.push(Program {
-                        name: safe(&p.file_name().unwrap_or_default().to_string_lossy()),
-                        path: p.to_string_lossy().into(),
-                        zone: z.to_string_lossy().into(),
-                        net: q.net,
-                        write: q.write,
-                        strict: q.strict,
-                        screen: q.screen.unwrap_or(f.is_some()),
-                        bad: f.is_some_and(|f| f.verdict == Verdict::Malicious),
-                        reasons: f.map(|f| f.reasons.clone()).unwrap_or_default(),
-                        added: false,
-                    });
-                }
-            }
-        }
-    }
-    // Flagged programs from the system scan, and programs the user added by hand.
+    let (perms, mut out) = (perms()?, Vec::<Program>::new());
     let sys = crate::system::load();
     let flagged = sys.items.iter().filter(|i| i.path.to_lowercase().ends_with(".exe")).map(|i| (i.path.clone(), i.bad, i.reasons.clone(), false));
     let added = added().into_iter().map(|p| (p, false, vec![], true));
@@ -309,7 +166,6 @@ pub fn programs() -> Res<Vec<Program>> {
         let q = perms.get(&key(&p)).cloned().unwrap_or_default();
         out.push(Program {
             name: safe(&p.file_name().unwrap_or_default().to_string_lossy()),
-            zone: p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default(),
             path,
             net: q.net,
             write: q.write,
@@ -320,7 +176,6 @@ pub fn programs() -> Res<Vec<Program>> {
             added,
         });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
 }
 fn added() -> Vec<String> {
@@ -358,12 +213,9 @@ pub fn set_perm(app: AppHandle, path: String, net: bool, write: bool, strict: bo
     log(&app, "info", &format!("تغيّرت الصلاحيات: الإنترنت {}، الكتابة {}", if net { "مسموح" } else { "ممنوع" }, if write { "مسموحة" } else { "ممنوعة" }), &p);
     Ok(())
 }
-/// Programs in old protected folders keep their folder check; anything else is scanned on its own.
+/// Every launch passes through here: only programs, and never one Defender calls malicious.
 fn check(path: &str) -> Res<PathBuf> {
     let p = canon(Path::new(path))?;
-    if zone::containing(&p).is_ok() {
-        return ops::check_launch(&p);
-    }
     if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
         return Err("only programs (.exe) can run isolated".into());
     }
@@ -390,7 +242,7 @@ pub fn launch(app: AppHandle, core: State<Core>, path: String) -> Res<bool> {
     }
     let q = if changed { Perm::default() } else { saved };
     // Anything with a warning gets its own screen unless the user chose otherwise.
-    let flagged = crate::system::flagged(&exe) || zone::containing(&exe).ok().and_then(|z| ops::report(&z).ok().flatten()).is_some_and(|r| r.findings.iter().any(|f| same(&f.path, &exe)));
+    let flagged = crate::system::flagged(&exe);
     let private = q.screen.unwrap_or(flagged);
     if private {
         if let Some(n) = screen::anti_cheat() {
@@ -459,7 +311,7 @@ fn start_guard(core: &Core) -> Res<()> {
 #[tauri::command(async)]
 pub fn q_restore(app: AppHandle, id: String) -> Res<()> {
     let p = ops::restore(&id).map_err(ar)?;
-    log(&app, "info", "استُرجع ملف من الحجر، ويبقى تشغيله ممنوعاً", &p);
+    log(&app, "info", "استُرجع ملف من الحجر، ولن يُحجر تلقائياً مرة أخرى", &p);
     Ok(())
 }
 #[tauri::command(async)]

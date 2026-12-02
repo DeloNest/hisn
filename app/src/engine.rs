@@ -477,6 +477,7 @@ pub fn run(app: AppHandle) {
             // Cleanup is checked about once a minute.
             if n % 30 == 0 {
                 crate::auto_clean(&app);
+                crate::system::auto_scan(&app);
             }
             n = n.wrapping_add(1);
             let (active, pids, names) = {
