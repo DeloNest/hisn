@@ -153,35 +153,53 @@ async function enter(r) {
 }
 const runningBox = (r) => el("div", { class: "card row" }, ic("shield", "ic", true), el("div", { class: "grow" }, el("div", { class: "t1" }, base(r.path)), el("div", { class: "sub" }, (r.private ? "شاشة منفصلة" : "على شاشتك") + " · " + (r.net ? "الإنترنت مسموح" : "بلا إنترنت"))),
   r.private && btn("p", "desk", "انتقال", () => enter(r)), btn("b", "stop", "إيقاف", () => call("stop", { id: r.id })));
+const shortReason = (r) => r.includes("Windows library") ? "ينتحل مكتبة Windows" : r.includes("double extension") ? "امتداد مزدوج" : r.includes("modified after") ? "معدّل بعد توقيعه" : r.includes("text-direction") ? "اسم فيه رموز خفية" : r.includes("rarely") ? "نوع ملف نادر" : r.startsWith("Defender") ? r.replace("Defender: ", "") : tr(r);
+function itemMenu(i, anchor) {
+  menu(anchor, el("div", { class: "mh" }, el("div", { class: "t1", dir: "auto" }, i.name), el("span", { class: "sub path", title: i.path }, i.path)), [
+    ["open", "عرض في المجلد", () => call("reveal", { path: i.path })],
+    i.exe && !i.bad && i.running && ["play", "تشغيل نسخة معزولة بجانبه", () => call("launch", { path: i.path })],
+    ["box", "نقل إلى الحجر", async () => { if (await ask("نقل إلى الحجر؟", i.name + "\nقد يتوقف البرنامج عن العمل. تقدر تسترجعه من «الحجر والسجل».", "حجر")) call("q_add", { path: i.path }, "نُقل إلى الحجر"); }, i.bad],
+    !i.bad && ["ok", "أثق به", async () => { if (await ask("تثق بهذا الملف؟", i.name + "\nلن ننبهك عنه مرة أخرى.", "أثق به")) call("sys_trust", { path: i.path }); }],
+  ]);
+}
 function sysItem(i) {
   const dir = i.path.split("\\").slice(0, -1).join("\\");
-  const run = async () => { toast("جاري الفحص ثم التشغيل…"); await call("launch", { path: i.path }); };
-  return el("div", { class: "row item" }, ic(i.bad ? "bad" : "warn", "ic " + (i.bad ? "cbad" : "cwarn"), true),
-    el("div", { class: "grow" }, el("div", { class: "t1" }, i.name), path(dir), el("div", { class: "sub" }, i.reasons.map(tr).join("، "))),
-    i.running && badge("warn", "يعمل الآن خارج العزل"),
-    i.exe && !i.bad && (i.running
-      ? btn("p", "play", "أوقفه وأعد تشغيله معزولاً", async () => { if (await ask("إيقافه وتشغيله معزولاً؟", i.name + "\nسيُغلق الآن وقد تضيع أي بيانات غير محفوظة فيه، ثم يعود داخل الحاوية بلا وصول لملفاتك أو الإنترنت.", "إيقاف وإعادة")) { toast("جاري الإيقاف ثم التشغيل المعزول…"); call("sys_restart_isolated", { path: i.path }); } })
-      : btn("b", "play", "تشغيل معزول", run)),
-    icon("open", "عرض في المجلد", () => call("reveal", { path: i.path })),
-    icon("box", "نقل إلى الحجر", async () => { if (await ask("نقل إلى الحجر؟", i.name + "\nقد يتوقف البرنامج عن العمل. تقدر تسترجعه من «النشاط».", "حجر")) call("q_add", { path: i.path }, "نُقل إلى الحجر"); }),
-    !i.bad && icon("ok", "أثق به", async () => { if (await ask("تثق بهذا الملف؟", i.name + "\nلن ننبهك عنه مرة أخرى.", "أثق به")) call("sys_trust", { path: i.path }); }));
+  const more = icon("more", "خيارات " + i.name, (e) => itemMenu(i, e.currentTarget));
+  const main = i.bad ? btn("p", "box", "حجر", () => call("q_add", { path: i.path }, "نُقل إلى الحجر"))
+    : !i.exe ? null
+    : i.running ? btn("p", "play", "أوقفه وأعد تشغيله معزولاً", async () => { if (await ask("إيقافه وتشغيله معزولاً؟", i.name + "\nسيُغلق الآن وقد تضيع أي بيانات غير محفوظة فيه، ثم يعود داخل الحاوية بلا وصول لملفاتك أو الإنترنت.", "إيقاف وإعادة")) { toast("جاري الإيقاف ثم التشغيل المعزول…"); call("sys_restart_isolated", { path: i.path }); } })
+    : btn("b", "play", "تشغيل معزول", async () => { toast("جاري الفحص ثم التشغيل…"); await call("launch", { path: i.path }); });
+  return el("div", { class: "row item finding", oncontextmenu: (e) => { e.preventDefault(); itemMenu(i, more); } },
+    el("div", { class: "fic " + (i.bad ? "bad" : "warn") }, ic(i.bad ? "bad" : i.exe ? "app" : "file", "", true)),
+    el("div", { class: "grow" },
+      el("div", { class: "row tight", style: "gap:8px" }, el("span", { class: "t1", dir: "auto" }, i.name), ...i.reasons.map((r) => badge(i.bad ? "bad" : "warn", shortReason(r))), i.running && badge("off", "يعمل الآن")),
+      el("span", { class: "sub path", title: dir }, dir)),
+    main, more);
+}
+function stat(g, k, v, s) {
+  return el("div", { class: "stat" }, el("div", { class: "row tight", style: "gap:8px" }, ic(g, "ic " + (k === "bad" ? "cbad" : k === "warn" ? "cwarn" : k === "ok" ? "cok" : "cdim"), k !== "off"), el("span", { class: "sub" }, s)), el("div", { class: "v" }, v));
 }
 function protectPage() {
   const y = S.system, p = y.progress;
   const fact = (k, t, s) => row(k === "ok" ? "ok" : k === "warn" ? "warn" : "bad", t, s, badge(k, k === "ok" ? "محمي" : k === "warn" ? "جزئي" : "غير محمي"));
-  const when = y.last ? new Date(y.last * 1000).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" }) : null;
+  const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "الآن" : m < 60 ? `قبل ${m} دقيقة` : m < 1440 ? `قبل ${Math.round(m / 60)} ساعة` : `قبل ${Math.round(m / 1440)} يوم`; };
   const bad = y.items.filter((i) => i.bad), sus = y.items.filter((i) => !i.bad);
-  return [protectHero(), S.running.length > 0 && el("h2", {}, "يعمل الآن معزولاً"), ...S.running.map(runningBox),
-    el("div", { class: "h2" }, el("h2", {}, "فحص الجهاز"), btn("p", "scan", p.running ? "جاري الفحص…" : "فحص شامل", () => call("sys_scan"), { disabled: p.running })),
-    el("div", { class: "card" },
-      row("storage", y.drives.length ? "الأقراص: " + y.drives.join("، ") : "كل الأقراص", when ? `آخر فحص: ${when} · ${y.files.toLocaleString("ar")} ملف` + (y.defender_scan === false ? " · تعذّر فحص Defender السريع" : "") : "لم يُفحص بعد"),
-      row("eye", "المراقبة التلقائية", S.watching ? "مجلدك الشخصي وكل الأقراص الأخرى. مجلدات الألعاب مستثناة." : "متوقفة من الإعدادات."),
-      p.running && el("div", { class: "sub path" }, p.at), p.running && el("div", { class: "prog" })),
-    bad.length > 0 && el("h2", {}, "ملفات خبيثة"), bad.length > 0 && el("div", { class: "card" }, ...bad.map(sysItem)),
-    sus.length > 0 && el("h2", {}, `ملفات مشبوهة (${sus.length})`),
-    sus.length > 0 && el("div", { class: "sub", style: "margin:-4px 0 8px" }, "مشبوه لا يعني خبيث: كثير من الكراكات والأدوات الصغيرة هنا. لم نوقف شيئاً، والتشغيل المعزول هو الأسلم."),
-    sus.length > 0 && el("div", { class: "card" }, ...sus.map(sysItem)),
-    el("div", { class: "card only" }, exp("facts", "ماذا تحمي العزلة؟",
+  const [k, g, t, sub] = protectState();
+  return [
+    el("div", { class: "hero " + k }, el("div", { class: "disc" }, ic(g, "", true)), el("div", { class: "grow" }, el("h1", {}, t), el("div", { class: "sub big" }, sub)),
+      btn(p.running ? "b" : "p", "scan", p.running ? "جاري الفحص…" : "فحص شامل", () => call("sys_scan"), { disabled: p.running })),
+    p.running && el("div", { class: "card" }, el("div", { class: "row tight" }, el("span", { class: "grow t1" }, p.stage === 1 ? "فحص Defender السريع" : `فحص الأقراص · ${p.files.toLocaleString("ar")} ملف`), el("span", { class: "sub" }, p.stage === 1 ? "1 من 2" : "2 من 2")), p.at && el("span", { class: "sub path" }, p.at), el("div", { class: "prog" })),
+    el("div", { class: "stats" },
+      stat("scan", y.last ? "ok" : "warn", y.last ? ago(y.last) : "لم يُفحص", "آخر فحص"),
+      stat("storage", "off", y.files ? y.files.toLocaleString("ar") : "—", y.drives.length ? "ملف في " + y.drives.join("، ") : "ملف"),
+      stat("eye", S.watching ? "ok" : "warn", S.watching ? "تعمل" : "متوقفة", "المراقبة التلقائية"),
+      stat("box", S.quarantine.length ? "warn" : "off", String(S.quarantine.length), "في الحجر")),
+    S.running.length > 0 && el("h2", {}, "يعمل الآن معزولاً"), ...S.running.map(runningBox),
+    bad.length > 0 && el("h2", {}, `خبيث (${bad.length})`), bad.length > 0 && el("div", { class: "card group" }, ...bad.map(sysItem)),
+    sus.length > 0 && el("div", { class: "h2" }, el("h2", {}, `للمراجعة (${sus.length})`), el("span", { class: "sub" }, "مشبوه لا يعني خبيث. لم نوقف شيئاً.")),
+    sus.length > 0 && el("div", { class: "card group" }, ...sus.map(sysItem)),
+    !bad.length && !sus.length && y.last && el("div", { class: "card" }, empty("shield", "لا شيء يحتاج انتباهك", "حصن يفحص كل برنامج جديد يصل لمجلدك الشخصي وأقراصك الأخرى.")),
+    el("div", { class: "card only", style: "margin-top:12px" }, exp("facts", "ماذا تحمي العزلة؟",
       fact("ok", "ملفاتك الشخصية", "البرنامج المعزول لا يرى إلا مجلده."),
       fact("ok", "الإنترنت", "مقطوع إلا إذا سمحت."),
       fact("ok", "التشغيل التلقائي والمهام المجدولة", "ممنوعان."),
@@ -189,52 +207,64 @@ function protectPage() {
       fact("warn", "الفتح من Explorer", "الضغط المزدوج لا يعزل. استخدم «تشغيل معزول في حصن» من قائمة الزر الأيمن."))),
     el("div", { class: "sub", style: "margin-top:12px" }, "مجلدات الألعاب لا تُفحص ولا تُعزل، حتى لا يتعارض حصن مع أنظمة Anti-cheat.")];
 }
+function progMenu(p, anchor) {
+  menu(anchor, el("div", { class: "mh" }, el("div", { class: "t1", dir: "auto" }, p.name), el("span", { class: "sub path", title: p.path }, p.path)), [
+    ["open", "عرض في المجلد", () => call("reveal", { path: p.path })],
+    ["shield", p.strict ? "إلغاء العزل الأشد" : "عزل أشد (قد يمنع البرنامج من العمل)", () => savePerm(p, { strict: !p.strict })],
+    p.added && ["del", "إزالة من القائمة", () => call("prog_remove", { path: p.path }), true],
+  ]);
+}
+async function savePerm(p, c) {
+  const n = { path: p.path, net: p.net, write: p.write, strict: p.strict, screen: p.screen, ...c };
+  if (c.net && !(await ask("السماح بالإنترنت؟", `سيقدر ${p.name} على إرسال أي شيء يراه.\n\nيُلغى السماح إذا تغيّر الملف.`, "السماح"))) return;
+  if (c.write && !(await ask("السماح بالحفظ في مجلده؟", `سيقدر ${p.name} على تعديل كل الملفات في مجلده.`, "السماح"))) return;
+  if (c.screen === false && !(await ask("إلغاء الشاشة المنفصلة؟", `قد يقدر ${p.name} على مراقبة ما تكتبه وتصوير شاشتك.`, "إلغاء الحماية", true))) return;
+  call("set_perm", n, "تُطبّق عند التشغيل القادم");
+}
+/* A permission as a toggle pill: lit when allowed, so the card reads as what the program can do. */
+const pill = (g, t, on, f, title) => el("button", { class: "pill" + (on ? " on" : ""), "aria-pressed": String(on), title, onclick: f }, ic(g), el("span", {}, t));
 function program(p) {
   const z = S.zones.find((z) => z.path === p.zone) || {};
-  const save = async (c) => {
-    const n = { path: p.path, net: p.net, write: p.write, strict: p.strict, screen: p.screen, ...c };
-    if (c.net && !(await ask("السماح بالإنترنت؟", `سيقدر ${p.name} على إرسال أي شيء يراه.\n\nيُلغى السماح إذا تغيّر الملف.`, "السماح"))) return refresh();
-    if (c.write && !(await ask("السماح بالحفظ في مجلده؟", `سيقدر ${p.name} على تعديل كل الملفات في مجلده.`, "السماح"))) return refresh();
-    if (c.screen === false && !(await ask("إلغاء الشاشة المنفصلة؟", `قد يقدر ${p.name} على مراقبة ما تكتبه وتصوير شاشتك.`, "إلغاء الحماية", true))) return refresh();
-    call("set_perm", n, "تُطبّق عند التشغيل القادم");
-  };
   const inZone = S.zones.some((z) => z.path === p.zone);
   const why = p.bad ? "ملف خبيث" : inZone && !z.scanned ? "افحص مجلده أولاً" : inZone && z.bad ? "في مجلده ملف خبيث" : "";
+  const live = S.running.find((r) => r.path.toLowerCase() === p.path.toLowerCase());
   const start = async () => {
     toast("جاري الفحص ثم التشغيل…");
     const changed = await call("launch", { path: p.path });
     if (changed) toast("تغيّر الملف منذ آخر مرة، فأُلغيت صلاحياته المحفوظة.");
     else if (changed === false && p.screen) toast("يعمل في شاشة منفصلة. اضغط «انتقال» لرؤيته.");
   };
-  return el("div", { class: "card" },
-    el("div", { class: "row" }, ic("app", "ic"), el("div", { class: "grow" }, el("div", { class: "t1" }, p.name), el("div", { class: "sub" }, p.path.slice(p.zone.length + 1).split("\\").slice(0, -1).join(" ‹ ") || base(p.zone)), p.reasons.length > 0 && el("div", { class: "sub" }, p.reasons.map(tr).join("، "))),
-      icon("open", "عرض في المجلد", () => call("reveal", { path: p.path })), why && badge(p.bad ? "bad" : "warn", why), btn("p", "play", "تشغيل معزول", start, { disabled: !!why })),
-    exp("p" + p.path, "الصلاحيات",
-      row("net", "الإنترنت", null, sw("الإنترنت", p.net, (v) => save({ net: v }))),
-      row("desk", "شاشة منفصلة", "تقلل خطر التجسس على الكيبورد والشاشة.", sw("شاشة منفصلة", p.screen, (v) => save({ screen: v }))),
-      row("edit", "الحفظ في مجلده", null, sw("الحفظ في مجلده", p.write, (v) => save({ write: v }))),
-      p.strict && row("shield", "عزل أشد", "قد يمنع البرنامج من العمل.", sw("عزل أشد", true, (v) => save({ strict: v })))));
+  const more = icon("more", "خيارات " + p.name, (e) => progMenu(p, e.currentTarget));
+  const dir = p.path.split("\\").slice(0, -1).join("\\");
+  return el("div", { class: "card prog-card" + (live ? " live" : ""), oncontextmenu: (e) => { e.preventDefault(); progMenu(p, more); } },
+    el("div", { class: "row" },
+      el("div", { class: "fic " + (p.bad ? "bad" : p.reasons.length ? "warn" : "") }, ic("app", "", true)),
+      el("div", { class: "grow" },
+        el("div", { class: "row tight", style: "gap:8px" }, el("span", { class: "t1", dir: "auto" }, p.name), ...p.reasons.slice(0, 2).map((r) => badge(p.bad ? "bad" : "warn", shortReason(r))), p.strict && badge("off", "عزل أشد")),
+        el("span", { class: "sub path", title: dir }, dir)),
+      why ? badge(p.bad ? "bad" : "warn", why)
+        : live ? [live.private && btn("b", "desk", "انتقال", () => enter(live)), btn("b", "stop", "إيقاف", () => call("stop", { id: live.id }))]
+        : btn("p", "play", "تشغيل معزول", start),
+      more),
+    el("div", { class: "pills" },
+      pill("net", p.net ? "الإنترنت مسموح" : "بلا إنترنت", p.net, () => savePerm(p, { net: !p.net }), "الإنترنت"),
+      pill("desk", p.screen ? "شاشة منفصلة" : "على شاشتك", p.screen, () => savePerm(p, { screen: !p.screen }), "شاشة منفصلة تقلل خطر التجسس على الكيبورد والشاشة"),
+      pill("edit", p.write ? "يحفظ في مجلده" : "للقراءة فقط", p.write, () => savePerm(p, { write: !p.write }), "الحفظ في مجلده")));
 }
 /* Installers and crash reporters are rarely what the user wants to start. */
 const helperExe = (p) => /\\_?(commonredist|redist|_redist|support)\\/i.test(p.path) || /(crash|handler|redist|unins|setup|dxweb|vc_|prereq|helper|ffmpeg|browser)/i.test(p.name);
-function appGroups() {
-  const g = new Map();
-  for (const p of progs) {
-    const rel = p.path.slice(p.zone.length + 1).split("\\");
-    const k = p.zone + "|" + (rel.length > 1 ? rel[0] : "");
-    if (!g.has(k)) g.set(k, []);
-    g.get(k).push(p);
-  }
-  return [...g].sort((x, y) => x[0].localeCompare(y[0])).flatMap(([k, list]) => {
-    const main = list.filter((p) => !helperExe(p)), more = list.filter(helperExe);
-    return [el("h2", {}, k.split("|")[1] || base(k.split("|")[0])), ...main.map(program),
-      more.length > 0 && el("div", { class: "card only tightcard" }, exp("h" + k, `أدوات مساعدة (${more.length})`, ...more.map(program)))];
-  });
-}
 function appsPage() {
-  return [el("div", { class: "h2" }, el("h1", { class: "top" }, "البرامج المعزولة"), btn("p", "add", "إضافة برنامج", () => call("prog_add"))), ...S.running.map(runningBox),
-    progs.length === 0 && el("div", { class: "card" }, empty("app", "لا توجد برامج بعد", "البرامج المشبوهة تظهر هنا تلقائياً، وتقدر تضيف أي برنامج لا تثق به. أو اضغط عليه بالزر الأيمن في Explorer واختر «تشغيل معزول في حصن».")),
-    ...appGroups()];
+  const flagged = progs.filter((p) => p.reasons.length || p.bad), added = progs.filter((p) => p.added && !flagged.includes(p)), other = progs.filter((p) => !flagged.includes(p) && !added.includes(p));
+  const main = other.filter((p) => !helperExe(p)), helpers = other.filter(helperExe);
+  return [
+    el("div", { class: "hero" }, el("div", { class: "disc" }, ic("app", "", true)), el("div", { class: "grow" }, el("h1", {}, "البرامج المعزولة"), el("div", { class: "sub big" }, "تعمل داخل حاوية: لا ترى ملفاتك ولا الإنترنت إلا بإذنك.")),
+      btn("p", "add", "إضافة برنامج", () => call("prog_add"))),
+    progs.length === 0 && el("div", { class: "card" }, empty("app", "لا توجد برامج بعد", "البرامج المشبوهة تظهر هنا تلقائياً، وتقدر تضيف أي برنامج لا تثق به.\nأو اضغط عليه بالزر الأيمن في Explorer واختر «تشغيل معزول في حصن».")),
+    flagged.length > 0 && el("h2", {}, "مشبوهة"), ...flagged.map(program),
+    added.length > 0 && el("h2", {}, "أضفتها بنفسك"), ...added.map(program),
+    main.length > 0 && el("h2", {}, "من المجلدات المحمية سابقاً"), ...main.map(program),
+    helpers.length > 0 && el("div", { class: "card only tightcard" }, exp("helpers", `أدوات مساعدة (${helpers.length})`, ...helpers.map(program))),
+    progs.length > 0 && el("div", { class: "sub", style: "margin-top:12px" }, "الصلاحيات تُحفظ لكل ملف، وتُلغى تلقائياً إذا تغيّر محتواه.")];
 }
 async function checkDefender() { try { def = await invoke("defender"); } catch { def = null; } try { allowed = await invoke("allowed_threats"); } catch {} if (page === "home" || page === "protect") refresh(); }
 

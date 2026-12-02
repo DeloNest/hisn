@@ -591,7 +591,9 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if args.iter().any(|a| a == "--isolate") {
+            if args.iter().any(|a| a == "--scan") {
+                system::sys_scan(app.clone());
+            } else if args.iter().any(|a| a == "--isolate") {
                 system::isolate_arg(app, &args);
             } else {
                 show(app)
