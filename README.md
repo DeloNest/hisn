@@ -1,4 +1,4 @@
-# HisnHush (working name)
+# Hisn (حصن)
 
 Hisn and Hush in one app: it protects Windows from untrusted programs, and gets Windows out of the way while you play.
 
