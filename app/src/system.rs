@@ -317,6 +317,29 @@ pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
     Ok(())
 }
 
+/// Stops every running copy of a flagged program, then starts it inside a container.
+#[tauri::command(async)]
+pub fn sys_restart_isolated(app: AppHandle, path: String) -> Res<()> {
+    let p = PathBuf::from(&path);
+    if !flagged(&p) {
+        return Err("هذا الخيار للملفات المشبوهة فقط.".into());
+    }
+    let dirs = skip_dirs(&app);
+    let mut stopped = 0;
+    for pr in hush::procs::snapshot().iter().filter(|x| x.path.as_ref().is_some_and(|y| key(y) == key(&p))) {
+        match hush::guard::terminate(pr, &p, &dirs) {
+            Ok(()) => stopped += 1,
+            Err(e) => return Err(if e.contains("access denied") { "تعذّر إيقافه: يعمل بصلاحيات أعلى. أغلقه بنفسك ثم شغّله معزولاً.".into() } else { format!("رفضنا إيقافه حمايةً للنظام أو للألعاب ({e}).") }),
+        }
+    }
+    if stopped > 0 {
+        log(&app, "info", "أُوقف البرنامج المشبوه ليُعاد تشغيله معزولاً", &p);
+        std::thread::sleep(std::time::Duration::from_millis(800));
+    }
+    let core = app.state::<crate::protect::Core>();
+    crate::protect::launch(app.clone(), core, path).map(|_| ())
+}
+
 /// "Run isolated in Hisn" on every program's right-click menu, for this user only.
 pub fn register_menu() {
     let Ok(me) = std::env::current_exe() else { return };

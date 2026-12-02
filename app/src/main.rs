@@ -607,7 +607,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot, boost, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
             protect::defender, protect::allowed_threats, protect::reveal, protect::open_security, protect::zone_add, protect::zone_remove, protect::zone_scan,
-            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust
+            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated
         ])
         .setup(|app| {
             let h = app.handle().clone();

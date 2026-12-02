@@ -8,7 +8,7 @@ use crate::{procs::Proc, util::*};
 use std::path::PathBuf;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, FILETIME, HANDLE},
-    System::Threading::{GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION},
+    System::Threading::{GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_TERMINATE},
 };
 
 pub struct Handle(HANDLE);
@@ -92,6 +92,39 @@ pub fn open(p: &Proc, intent: Intent, allowed: &dyn Fn(&str) -> bool, game_dirs:
         }
     }
     Ok(h)
+}
+
+/// Ends a program the user asked to restart isolated. The same refusals as `open` apply
+/// (games, launchers, anti-cheat, Windows), and only the exact file the user picked.
+pub fn terminate(p: &Proc, expected: &std::path::Path, game_dirs: &[String]) -> Res<()> {
+    let lname = p.lname();
+    if p.pid <= 4 || p.pid == std::process::id() || protected(&lname) {
+        return Err("protected".into());
+    }
+    let path = p.path.as_ref().ok_or("unknown path")?;
+    let key = path_key(path);
+    if key != path_key(expected) {
+        return Err("not the chosen program".into());
+    }
+    if game_dirs.iter().any(|d| key.starts_with(d.as_str())) {
+        return Err("inside a game folder".into());
+    }
+    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    if key.starts_with(&dir_key(&PathBuf::from(windir))) {
+        return Err("Windows component".into());
+    }
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, p.pid) };
+    if h.is_null() {
+        return Err("access denied".into());
+    }
+    let h = Handle(h);
+    if image_of(&h).map(|x| path_key(&x)) != Some(key) {
+        return Err("process changed".into());
+    }
+    if unsafe { TerminateProcess(h.0, 1) } == 0 {
+        return Err("could not stop it".into());
+    }
+    Ok(())
 }
 
 fn image_of(h: &Handle) -> Option<PathBuf> {

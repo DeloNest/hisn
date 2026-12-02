@@ -24,7 +24,15 @@ html, body { height: 100%; margin: 0; background: transparent; }
 body { font: 14px/20px "Segoe UI Variable Text", "Segoe UI", sans-serif; color: var(--fg); display: grid; grid-template: 40px 1fr / 220px 1fr; user-select: none; overflow: hidden; cursor: default; -webkit-font-smoothing: antialiased; }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) { body { background: var(--solid); } }
 .i { width: 20px; height: 20px; fill: currentColor; flex: none; display: block; }
-header { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
+header { grid-column: 1 / -1; display: flex; justify-content: flex-end; position: relative; }
+#sect { position: absolute; inset-inline-start: 50%; top: 4px; transform: translateX(50%); display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--sub-h); }
+#sect button { all: unset; height: 26px; padding: 0 16px; display: flex; align-items: center; gap: 8px; border-radius: 5px; color: var(--fg2); transition: background .083s, color .083s; position: relative; }
+#sect button .i { width: 16px; height: 16px; }
+#sect button:hover { color: var(--fg); }
+#sect button[aria-selected="true"] { background: var(--card, rgba(255,255,255,.08)); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+#sect button[aria-selected="true"] .i { color: var(--acc); }
+#sect .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+#sect .dot.bad { background: var(--bad); }
 #caps { display: flex; flex-direction: row-reverse; }
 .cap { all: unset; width: 46px; height: 32px; display: grid; place-items: center; transition: background .08s; }
 .cap .i { width: 14px; height: 14px; }
