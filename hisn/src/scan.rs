@@ -128,7 +128,8 @@ pub fn signals(p: &Path) -> (Verdict, Vec<String>) {
         return (Verdict::Notice, r);
     }
     let stem = name.rsplit_once('.').map(|x| x.0).unwrap_or("").trim_end();
-    if [".pdf", ".jpg", ".png", ".docx", ".xlsx", ".mp4", ".txt", ".zip"].iter().any(|x| stem.ends_with(x)) {
+    // Shortcuts are always named after their target (Windows names recent files photo.jpg.lnk).
+    if ext != "lnk" && [".pdf", ".jpg", ".png", ".docx", ".xlsx", ".mp4", ".txt", ".zip"].iter().any(|x| stem.ends_with(x)) {
         r.push("double extension disguises a program".into());
     }
     if ["scr", "pif", "vbe", "jse", "wsf", "hta"].contains(&ext.as_str()) {

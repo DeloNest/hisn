@@ -132,8 +132,9 @@ fn skipped(p: &Path, games: &[String]) -> bool {
     if games.iter().any(|g| k.starts_with(g.as_str())) {
         return true;
     }
-    let comps: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
-    comps.get(1).is_some_and(|c| SKIP_ROOT.contains(&c.as_str())) || comps.iter().skip(1).any(|c| SKIP_ANY.contains(&c.as_str()))
+    // Only folder names: the drive prefix and root are not components to compare.
+    let comps: Vec<String> = p.components().filter(|c| matches!(c, std::path::Component::Normal(_))).map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+    comps.first().is_some_and(|c| SKIP_ROOT.contains(&c.as_str())) || comps.iter().any(|c| SKIP_ANY.contains(&c.as_str()))
 }
 fn interesting(p: &Path) -> bool {
     let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
@@ -360,5 +361,19 @@ pub fn isolate_arg(app: &AppHandle, args: &[String]) {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn skips_windows_programs_and_games() {
+        assert!(skipped(Path::new(r"C:\Windows\System32"), &[]));
+        assert!(skipped(Path::new(r"C:\Program Files (x86)\X"), &[]));
+        assert!(skipped(Path::new(r"D:\code\app\node_modules\x"), &[]));
+        assert!(skipped(Path::new(r"D:\Games\Foo\bin"), &[r"d:\games\foo\".into()]));
+        assert!(!skipped(Path::new(r"C:\Users\me\Downloads"), &[]));
+        assert!(!skipped(Path::new(r"D:\Programs"), &[]));
     }
 }
