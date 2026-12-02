@@ -122,7 +122,8 @@ async function enter(r) {
 }
 const runningBox = (r) => el("div", { class: "card row" }, ic("shield", "ic", true), el("div", { class: "grow" }, el("div", { class: "t1" }, base(r.path)), el("div", { class: "sub" }, (r.private ? "شاشة منفصلة" : "على شاشتك") + " · " + (r.net ? "الإنترنت مسموح" : "بلا إنترنت"))),
   r.private && btn("p", "desk", "انتقال", () => enter(r)), btn("b", "stop", "إيقاف", () => call("stop", { id: r.id })));
-const shortReason = (r) => r.startsWith("startup: hidden") ? "PowerShell مخفي عند الإقلاع"
+const shortReason = (r) => r.startsWith("loads ") ? "يحمّل مكتبة مشبوهة: " + r.slice(6)
+  : r.startsWith("startup: hidden") ? "PowerShell مخفي عند الإقلاع"
   : r === "startup: mshta" ? "mshta عند الإقلاع"
   : r.includes("runs a file from a user folder") ? "يشغّل ملفاً من مجلد المستخدم"
   : r.includes("from a temporary folder") ? "يبدأ من مجلد مؤقت"
@@ -266,7 +267,7 @@ function appsPage() {
     el("div", { class: "hero" }, el("div", { class: "disc" }, ic("app", "", true)), el("div", { class: "grow" }, el("h1", {}, "البرامج المعزولة"), el("div", { class: "sub big" }, "تعمل داخل حاوية: لا ترى ملفاتك ولا الإنترنت إلا بإذنك.")),
       btn("p", "add", "إضافة برنامج", () => call("prog_add"))),
     S.running.length > 0 && el("div", { class: "sub", style: "margin-bottom:8px" }, `${S.running.length} يعمل الآن معزولاً`),
-    progs.length === 0 ? el("div", { class: "card" }, empty("app", "لا توجد برامج بعد", "البرامج المشبوهة تظهر هنا تلقائياً، وتقدر تضيف أي برنامج لا تثق به.\nأو اضغط عليه بالزر الأيمن في Explorer واختر «تشغيل معزول في حصن».", btn("p", "add", "إضافة برنامج", () => call("prog_add"))))
+    progs.length === 0 ? el("div", { class: "card" }, empty("app", "لا توجد برامج بعد", "البرامج المشبوهة تظهر هنا تلقائياً، وتقدر تضيف أي برنامج لا تثق به.\nأو اضغط عليه بالزر الأيمن في Explorer واختر «تشغيل معزول في حصن»."))
     : [avail.length > 2 && el("div", { class: "tabs" }, ...avail.map(([k, [t, f]]) => el("button", { class: "tab", "aria-selected": String(k === ptab), onclick: () => { ptab = k; refresh(); } }, t, el("span", { class: "count" }, String(progs.filter(f).length))))),
       el("div", { class: "pgrid" }, ...shown.sort(order).map(program)),
       hidden.length > 0 && el("div", { class: "card only tightcard", style: "margin-top:12px" }, exp("helpers", `أدوات مساعدة (${hidden.length})`, el("div", { class: "pgrid", style: "padding:12px" }, ...hidden.map(program)))),
