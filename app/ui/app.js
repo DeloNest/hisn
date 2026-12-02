@@ -122,7 +122,8 @@ async function enter(r) {
 }
 const runningBox = (r) => el("div", { class: "card row" }, ic("shield", "ic", true), el("div", { class: "grow" }, el("div", { class: "t1" }, base(r.path)), el("div", { class: "sub" }, (r.private ? "شاشة منفصلة" : "على شاشتك") + " · " + (r.net ? "الإنترنت مسموح" : "بلا إنترنت"))),
   r.private && btn("p", "desk", "انتقال", () => enter(r)), btn("b", "stop", "إيقاف", () => call("stop", { id: r.id })));
-const shortReason = (r) => r.startsWith("loads ") ? "يحمّل مكتبة مشبوهة: " + r.slice(6)
+const shortReason = (r) => r === "locked" ? "مقفل: من الإنترنت بلا توقيع"
+  : r.startsWith("loads ") ? "يحمّل مكتبة مشبوهة: " + r.slice(6)
   : r.startsWith("startup: hidden") ? "PowerShell مخفي عند الإقلاع"
   : r === "startup: mshta" ? "mshta عند الإقلاع"
   : r.includes("runs a file from a user folder") ? "يشغّل ملفاً من مجلد المستخدم"
@@ -191,6 +192,7 @@ function protectPage() {
     !bad.length && !sus.length && y.last && el("div", { class: "card" }, empty("shield", "لا شيء يحتاج انتباهك", "حصن يفحص كل برنامج جديد يصل لمجلدك الشخصي وأقراصك الأخرى.")),
     el("div", { class: "card only", style: "margin-top:12px" }, exp("watch", "ماذا يراقب حصن؟",
       row(ic("ok", "ic cok", true), "كل برنامج جديد", "في مجلدك الشخصي وأقراصك الأخرى، يفحصه Defender لحظة وصوله."),
+      row(ic("ok", "ic cok", true), "البرامج الغريبة", "برنامج جديد من الإنترنت بلا توقيع يُقفل ويعمل معزولاً دائماً، حتى من Explorer."),
       row(ic("ok", "ic cok", true), "بدء التشغيل", "أي برنامج يضيف نفسه للتشغيل مع Windows أو كمهمة مجدولة، خلال دقيقة."),
       row(ic("ok", "ic cok", true), "العمليات الغريبة", "برامج بلا توقيع تعمل من مجلد مؤقت أو التنزيلات."),
       row(ic("ok", "ic cok", true), "ملف hosts", "إذا حجب تحديثات الحماية أو حوّل مواقع معروفة لعنوان آخر."),
@@ -208,6 +210,7 @@ function progMenu(p, anchor) {
     ["open", "عرض في المجلد", () => call("reveal", { path: p.path })],
     ["shield", p.strict ? "إلغاء العزل الأشد" : "عزل أشد (قد يمنع البرنامج من العمل)", () => savePerm(p, { strict: !p.strict })],
     p.added && ["del", "إزالة من القائمة", () => call("prog_remove", { path: p.path }), true],
+    p.locked && ["ok", "إلغاء القفل (أثق به)", async () => { if (await ask("إلغاء القفل؟", p.name + "\nسيعمل بعدها بشكل عادي خارج العزل، بكامل الوصول لملفاتك والإنترنت.", "إلغاء القفل", true)) call("sys_unlock", { path: p.path }, "أُلغي القفل"); }],
   ]);
 }
 async function savePerm(p, c) {
@@ -257,7 +260,7 @@ function program(p) {
 const helperExe = (p) => /\\_?(commonredist|redist|_redist|support)\\/i.test(p.path) || /(crash|handler|redist|unins|setup|dxweb|vc_|prereq|helper|ffmpeg|browser)/i.test(p.name);
 let ptab = "all";
 function appsPage() {
-  const kinds = { all: ["الكل", () => true], flag: ["مشبوهة", (p) => p.bad || p.reasons.length > 0], added: ["أضفتها", (p) => p.added] };
+  const kinds = { all: ["الكل", () => true], locked: ["مقفلة", (p) => p.locked], flag: ["مشبوهة", (p) => !p.locked && (p.bad || p.reasons.length > 0)], added: ["أضفتها", (p) => p.added] };
   const avail = Object.entries(kinds).filter(([k, [, f]]) => k === "all" || progs.some(f));
   if (!avail.some(([k]) => k === ptab)) ptab = "all";
   const shown = progs.filter(kinds[ptab][1]).filter((p) => ptab !== "all" || !helperExe(p) || p.reasons.length);
@@ -565,6 +568,7 @@ function settings() {
   if (section === "protect") return [el("h1", { class: "top" }, "إعدادات الحماية"),
     group(row("eye", "مراقبة البرامج الجديدة", "يفحص كل برنامج يصل إلى مجلدك الشخصي وأقراصك الأخرى، وفحص شامل كل أسبوع. يتوقف أثناء اللعب.", tog("المراقبة", "watch")),
       row("box", "حجر الخبيث تلقائياً", "ما يؤكده Defender فقط. المشبوه يُعرض عليك ولا يُوقف.", tog("الحجر التلقائي", "auto_quarantine")),
+      row("lock", "قفل البرامج الغريبة", "أي برنامج جديد من الإنترنت بلا توقيع يعمل معزولاً حتى لو فتحته بالضغط المزدوج. تقدر تلغي القفل متى وثقت به.", tog("قفل البرامج الغريبة", "auto_isolate")),
       row("del", "حذف بيانات البرامج المعزولة", "إعداداتها وحفظها داخل العزل.", btn("b", null, "حذف", async () => { if (await ask("حذف بيانات البرامج المعزولة؟", "تُحذف إعداداتها وحفظها داخل العزل نهائياً. ملفاتك تبقى.", "حذف", true)) call("containers_clean", {}, "حُذفت البيانات"); }))),
     el("h2", {}, "عام"), general, foot];
   return [el("h1", { class: "top" }, "إعدادات الألعاب"),

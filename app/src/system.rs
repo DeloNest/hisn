@@ -53,6 +53,8 @@ pub struct Store {
     pub trusted: Vec<String>,
     /// Startup entries already known, to notice new ones.
     pub startup_seen: Vec<String>,
+    /// Programs locked on arrival (their .hisn paths).
+    pub locked: Vec<String>,
 }
 #[derive(Serialize, Clone, Default)]
 pub struct Progress {
@@ -463,7 +465,78 @@ pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
             Verdict::Notice => {}
         }
     }
+    // Defender found nothing, yet nobody vouches for it: a new unsigned program from the internet
+    // is locked, so a double-click starts it inside a container instead of on the real system.
+    if p.exists() && settings().auto_isolate && is_stranger(p) {
+        lock_program(app, p)?;
+    }
     Ok(())
+}
+
+/// The suffix that makes Windows hand a program to Hisn instead of running it.
+pub const LOCK: &str = ".hisn";
+fn downloaded(p: &Path) -> bool {
+    let mut ads = p.as_os_str().to_owned();
+    ads.push(":Zone.Identifier");
+    std::fs::read_to_string(ads).is_ok_and(|s| s.contains("ZoneId=3") || s.contains("ZoneId=4"))
+}
+/// An .exe from the internet with no valid signature.
+fn is_stranger(p: &Path) -> bool {
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && downloaded(p) && scan::trust(p) != 0 && !load().trusted.contains(&key(p))
+}
+fn lock_program(app: &AppHandle, p: &Path) -> Res<()> {
+    let mut to = p.as_os_str().to_owned();
+    to.push(LOCK);
+    let to = PathBuf::from(to);
+    if to.exists() {
+        return Ok(());
+    }
+    fs::rename(p, &to).map_err(|e| e.to_string())?;
+    let t = to.to_string_lossy().to_string();
+    let _ = edit(|s| {
+        s.locked.retain(|x| PathBuf::from(x).exists());
+        s.locked.push(t);
+    });
+    log(app, "warn", "برنامج جديد من الإنترنت بلا توقيع: قفلناه، فيعمل معزولاً حتى لو فتحته بالضغط المزدوج", p);
+    Ok(())
+}
+/// Gives a locked program back its name; it runs normally from then on and is not locked again.
+#[tauri::command(async)]
+pub fn sys_unlock(app: AppHandle, path: String) -> Res<()> {
+    let from = PathBuf::from(&path);
+    let orig = path.strip_suffix(LOCK).ok_or("ليس برنامجاً مقفلاً.")?;
+    let orig = PathBuf::from(orig);
+    if orig.exists() {
+        return Err("يوجد ملف بنفس الاسم في المجلد.".into());
+    }
+    edit(|s| {
+        let k = key(&orig);
+        if !s.trusted.contains(&k) {
+            s.trusted.push(k);
+        }
+    })?;
+    fs::rename(&from, &orig).map_err(|e| e.to_string())?;
+    log(&app, "info", "ألغيت القفل: البرنامج يعمل الآن بشكل عادي", &orig);
+    Ok(())
+}
+/// Locked programs in the watched folders, for the programs page.
+pub fn locked() -> Vec<PathBuf> {
+    let mut out = vec![];
+    for r in watch_roots() {
+        // Downloads and the desktop are where they land; a full walk would be too slow here.
+        for d in [r.join("Downloads"), r.join("Desktop"), r.join(r"OneDrive\Desktop"), r.clone()] {
+            for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.to_string_lossy().to_lowercase().ends_with(&format!(".exe{LOCK}")) && !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let mut known: Vec<PathBuf> = load().locked.iter().map(PathBuf::from).filter(|p| p.exists()).collect();
+    known.retain(|p| !out.contains(p));
+    out.extend(known);
+    out
 }
 
 /// Stops every running copy of a flagged program, then starts it inside a container.
@@ -493,6 +566,12 @@ pub fn sys_restart_isolated(app: AppHandle, path: String) -> Res<()> {
 pub fn register_menu() {
     let Ok(me) = std::env::current_exe() else { return };
     let me = me.to_string_lossy().to_string();
+    // Locked programs (.hisn) open in Hisn, isolated. Per user, no administrator rights.
+    let _ = hush::reg::set_string(r"Software\Classes\.hisn", "", "Hisn.Locked");
+    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked", "", "برنامج مقفل بحصن");
+    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked\DefaultIcon", "", &format!("\"{me}\",0"));
+    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked\shell\open", "", "تشغيل معزول في حصن");
+    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked\shell\open\command", "", &format!("\"{me}\" --isolate \"%1\""));
     let k = r"Software\Classes\exefile\shell\HisnIsolate";
     let _ = hush::reg::set_string(k, "MUIVerb", "تشغيل معزول في حصن");
     let _ = hush::reg::set_string(k, "Icon", &me);
