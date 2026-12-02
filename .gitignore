@@ -1,0 +1,6 @@
+target/
+plan*.md
+.env*
+app/gen/
+*.key
+*.sealed
