@@ -180,7 +180,17 @@ pub struct Program {
 pub fn programs() -> Res<Vec<Program>> {
     let (perms, mut out) = (perms()?, Vec::<Program>::new());
     let sys = crate::system::load();
-    let flagged = sys.items.iter().filter(|i| i.path.to_lowercase().ends_with(".exe")).map(|i| (i.path.clone(), i.bad, i.reasons.clone(), false));
+    let mut flagged: Vec<(String, bool, Vec<String>, bool)> = sys.items.iter().filter(|i| i.path.to_lowercase().ends_with(".exe")).map(|i| (i.path.clone(), i.bad, i.reasons.clone(), false)).collect();
+    // A suspicious library only runs inside a program: the programs next to it are what to isolate.
+    for i in sys.items.iter().filter(|i| i.kind.is_empty() && i.path.to_lowercase().ends_with(".dll")) {
+        let Some(dir) = Path::new(&i.path).parent() else { continue };
+        let lib = Path::new(&i.path).file_name().unwrap_or_default().to_string_lossy().to_string();
+        let exes = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|x| x.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && !x.file_name().unwrap_or_default().to_string_lossy().to_lowercase().contains("unins")).take(3);
+        for x in exes {
+            flagged.push((x.to_string_lossy().into(), i.bad, vec![format!("loads {lib}")], false));
+        }
+    }
+    let flagged = flagged.into_iter();
     let added = added().into_iter().map(|p| (p, false, vec![], true));
     for (path, bad, reasons, added) in flagged.chain(added) {
         let p = PathBuf::from(&path);

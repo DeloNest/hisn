@@ -92,7 +92,7 @@ summary { list-style: none; display: flex; align-items: center; gap: 16px; min-h
 .body { border-top: 1px solid var(--div); } .body > .item { padding: 11px 16px; }
 .sect + .sect { border-top: 1px solid var(--div); } .sect summary { padding: 0 16px; min-height: 44px; color: var(--fg); font-size: 14px; } .sect summary:hover { background: var(--sub-h); } .sect .body { background: var(--sub-p); } .sect .item { padding: 9px 16px 9px 16px; padding-inline-start: 32px; } .tight { min-height: 0; }
 .card > details + details { margin-top: 14px; }
-.empty { display: grid; justify-items: center; gap: 4px; padding: 24px; text-align: center; } .empty .i { width: 40px; height: 40px; color: var(--fg2); margin-bottom: 8px; }
+.empty { display: grid; justify-items: center; gap: 4px; padding: 24px; text-align: center; } .empty > .i { width: 40px; height: 40px; color: var(--fg2); margin-bottom: 8px; }
 dialog { border: 1px solid var(--card-stroke); border-radius: 8px; background: var(--dlg); color: var(--fg); box-shadow: 0 32px 64px rgba(0,0,0,.19), 0 2px 21px rgba(0,0,0,.15); padding: 0; width: 440px; overflow: hidden; }
 dialog[open] { animation: dlg .167s cubic-bezier(0,0,0,1); } @keyframes dlg { from { opacity: 0; transform: scale(1.05); } }
 dialog::backdrop { background: rgba(0,0,0,.3); }
