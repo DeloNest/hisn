@@ -196,7 +196,7 @@ function sysItem(i) {
   return el("div", { class: "row item finding", oncontextmenu: (e) => { e.preventDefault(); itemMenu(i, more); } },
     el("div", { class: "fic " + (i.bad ? "bad" : "warn") }, ic(i.kind === "startup" ? "power" : i.kind === "hosts" ? "globe" : i.bad ? "bad" : i.exe ? "app" : "file", "", true)),
     el("div", { class: "grow" },
-      el("div", { class: "row tight", style: "gap:8px" }, el("span", { class: "t1", dir: "auto" }, i.name), ...i.reasons.map((r) => badge(i.bad ? "bad" : "warn", shortReason(r))), i.running && badge("off", "يعمل الآن")),
+      el("div", { class: "row tight tags" }, el("span", { class: "t1", dir: "auto" }, i.name), ...i.reasons.slice(0, 2).map((r) => badge(i.bad ? "bad" : "warn", shortReason(r))), i.reasons.length > 2 && el("span", { class: "badge", title: i.reasons.slice(2).map(shortReason).join("، ") }, "+" + (i.reasons.length - 2)), i.running && badge("off", "يعمل الآن")),
       el("span", { class: "sub path", title: i.detail || dir }, i.kind === "startup" ? "يبدأ مع Windows · " + (i.detail || dir) : i.kind === "hosts" ? "ملف hosts: يتحكم في وجهة المواقع" : dir)),
     main, more);
 }
