@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
 mod protect;
+mod system;
 mod watch;
 
 use hush::{clean, diag, throttle, tweaks, util::*};
@@ -45,10 +46,12 @@ pub struct Settings {
     pub watch: bool,
     /// Move files Defender confirms as malicious to the quarantine.
     pub auto_quarantine: bool,
+    /// The first-run scan was done (or skipped).
+    pub setup: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), auto_update: false, clean_auto: false, watch: true, auto_quarantine: true }
+        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), auto_update: false, clean_auto: false, watch: true, auto_quarantine: true, setup: false }
     }
 }
 
@@ -113,7 +116,7 @@ pub fn log_at(app: &AppHandle, level: &str, text: &str, path: &Path) {
     let e = Event { time: now(), level: level.into(), text: safe(text), path: safe(&path.to_string_lossy()) };
     if (level == "warn" || level == "bad") && settings().notify {
         let name = safe(&path.file_name().unwrap_or_default().to_string_lossy());
-        let _ = app.notification().builder().title("HisnHush").body(if name.is_empty() { e.text.clone() } else { format!("{}
+        let _ = app.notification().builder().title("حصن").body(if name.is_empty() { e.text.clone() } else { format!("{}
 {name}", e.text) }).show();
     }
     if let (Ok(d), Ok(j)) = (appdir(), serde_json::to_string(&e)) {
@@ -140,7 +143,7 @@ pub fn tray_state(app: &AppHandle, active: bool, label: &str) {
         let _ = i.set_text(if active { "إيقاف وضع اللعب" } else { "تفعيل وضع اللعب الآن" });
     }
     if let Some(t) = app.tray_by_id("hush") {
-        let _ = t.set_tooltip(Some(if active { format!("HisnHush · وضع اللعب يعمل · {}", safe(label)) } else { "HisnHush".into() }));
+        let _ = t.set_tooltip(Some(if active { format!("حصن · وضع اللعب يعمل · {}", safe(label)) } else { "حصن".into() }));
     }
 }
 
@@ -166,6 +169,7 @@ struct Snapshot {
     perf: Option<engine::PerfView>,
     #[serde(flatten)]
     protect: protect::View,
+    system: system::View,
 }
 
 #[tauri::command(async)]
@@ -197,6 +201,7 @@ fn snapshot(app: AppHandle) -> Res<Snapshot> {
         suggested: list().suggested,
         perf: if st.j.active { e.perf.lock().unwrap().view.clone() } else { None },
         protect: protect::view(&app)?,
+        system: system::view(),
     };
     Ok(snap)
 }
@@ -585,7 +590,13 @@ fn main() {
         return;
     }
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|a| a == "--isolate") {
+                system::isolate_arg(app, &args);
+            } else {
+                show(app)
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])))
@@ -596,18 +607,18 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot, boost, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
             protect::defender, protect::allowed_threats, protect::reveal, protect::open_security, protect::zone_add, protect::zone_remove, protect::zone_scan,
-            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean
+            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust
         ])
         .setup(|app| {
             let h = app.handle().clone();
-            let open = MenuItem::with_id(app, "open", "فتح HisnHush", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "فتح حصن", true, None::<&str>)?;
             let toggle = MenuItem::with_id(app, "toggle", "تفعيل وضع اللعب الآن", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "إنهاء HisnHush وإيقاف البرامج المعزولة", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "إنهاء حصن وإيقاف البرامج المعزولة", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &toggle, &quit])?;
             *app.state::<TrayItem>().0.lock().unwrap() = Some(toggle);
             TrayIconBuilder::with_id("hush")
                 .icon(app.default_window_icon().ok_or("missing icon")?.clone())
-                .tooltip("HisnHush")
+                .tooltip("حصن")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
@@ -636,7 +647,10 @@ fn main() {
             engine::library(&h, true);
             engine::run(h.clone());
             protect::rewatch(&h);
-            if !std::env::args().any(|a| a == "--background") {
+            system::register_menu();
+            let args: Vec<String> = std::env::args().collect();
+            system::isolate_arg(&h, &args);
+            if !args.iter().any(|a| a == "--background" || a == "--isolate") {
                 show(&h);
             }
             Ok(())

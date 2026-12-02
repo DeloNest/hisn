@@ -1,6 +1,6 @@
-//! Event-driven folder watching: no polling, only the user's zones.
-use crate::{log_at as log, protect::scan_and_log};
-use hisn::{util::*, zone};
+//! Event-driven watching of the user's folders and other drives: no polling.
+use crate::{log_at as log, system};
+use hisn::util::*;
 use notify::{event::ModifyKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     collections::HashSet,
@@ -26,7 +26,7 @@ fn relevant(e: &EventKind, p: &Path) -> bool {
     }
 }
 
-pub fn start(app: AppHandle, zones: &[PathBuf]) -> Res<Watch> {
+pub fn start(app: AppHandle, roots: &[PathBuf]) -> Res<Watch> {
     let (tx, rx) = channel::<Option<PathBuf>>();
     let mut w = notify::recommended_watcher(move |r: notify::Result<Event>| match r {
         Ok(e) => {
@@ -44,24 +44,21 @@ pub fn start(app: AppHandle, zones: &[PathBuf]) -> Res<Watch> {
         }
     })
     .map_err(|e| e.to_string())?;
-    for z in zones {
+    for z in roots {
         if let Err(e) = w.watch(z, RecursiveMode::Recursive) {
             // One missing folder must not leave the other zones unwatched.
-            log(&app, "warn", &format!("تعذّرت مراقبة المنطقة: {}", crate::safe(&e.to_string())), z);
+            log(&app, "warn", &format!("تعذّرت مراقبة المجلد: {}", crate::safe(&e.to_string())), z);
         }
     }
     std::thread::spawn(move || {
         let mut pending: HashSet<PathBuf> = HashSet::new();
-        let (mut overflow, mut first) = (false, None::<Instant>);
+        let mut first = None::<Instant>;
         loop {
             match rx.recv_timeout(QUIET) {
                 Ok(x) => {
                     first.get_or_insert_with(Instant::now);
-                    match x {
-                        Some(p) => {
-                            pending.insert(p);
-                        }
-                        None => overflow = true,
+                    if let Some(p) = x {
+                        pending.insert(p);
                     }
                     if first.is_some_and(|f| f.elapsed() < MAX_WAIT) {
                         continue;
@@ -72,27 +69,17 @@ pub fn start(app: AppHandle, zones: &[PathBuf]) -> Res<Watch> {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             first = None;
-            let items: Vec<PathBuf> = pending.drain().filter(|p| p.exists()).collect();
-            if overflow || items.len() > 5 {
-                // Many changes (an extracted archive): one scan of each affected zone.
-                let mut zs: Vec<PathBuf> = if overflow { zone::list().unwrap_or_default() } else { items.iter().filter_map(|p| zone::containing(p).ok()).collect() };
-                zs.sort();
-                zs.dedup();
-                for z in zs {
-                    let _ = scan_and_log(&app, &z, true);
-                }
-            } else {
-                for p in items {
-                    if scan_and_log(&app, &p, false).is_err() {
-                        // Often still locked by the program writing it: try once more.
-                        std::thread::sleep(QUIET);
-                        if p.exists() {
-                            let _ = scan_and_log(&app, &p, false);
-                        }
+            // An extracted archive can bring thousands: the first 200 programs are scanned.
+            let items: Vec<PathBuf> = pending.drain().filter(|p| p.is_file() && system::wants(&app, p)).take(200).collect();
+            for p in items {
+                if system::on_file(&app, &p).is_err() {
+                    // Often still locked by the program writing it: try once more.
+                    std::thread::sleep(QUIET);
+                    if p.exists() {
+                        let _ = system::on_file(&app, &p);
                     }
                 }
             }
-            overflow = false;
         }
     });
     Ok(Watch(w))

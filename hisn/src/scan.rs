@@ -107,9 +107,9 @@ pub fn parse_defender(t: &str) -> Vec<(PathBuf, String)> {
 }
 
 /// Windows libraries that programs load by name: a local copy runs inside the program.
-const PROXY: &[&str] = &["winmm.dll", "version.dll", "winhttp.dll", "dinput8.dll", "dsound.dll", "dxgi.dll", "d3d9.dll", "d3d11.dll", "wininet.dll", "userenv.dll", "cryptbase.dll"];
+pub const PROXY: &[&str] = &["winmm.dll", "version.dll", "winhttp.dll", "dinput8.dll", "dsound.dll", "dxgi.dll", "d3d9.dll", "d3d11.dll", "wininet.dll", "userenv.dll", "cryptbase.dll"];
 
-fn signals(p: &Path) -> (Verdict, Vec<String>) {
+pub fn signals(p: &Path) -> (Verdict, Vec<String>) {
     const RUNNABLE: &[&str] = &["exe", "scr", "com", "pif", "msi", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "hta", "lnk"];
     let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();

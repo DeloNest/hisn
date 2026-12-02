@@ -1,5 +1,5 @@
 {
-  "productName": "HisnHush",
+  "productName": "Hisn",
   "version": "0.1.0",
   "identifier": "local.hisnhush.app",
   "build": {
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "HisnHush",
+        "title": "حصن",
         "width": 1080,
         "height": 720,
         "minWidth": 760,
@@ -41,7 +41,7 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "publisher": "HisnHush",
+    "publisher": "Hisn",
     "shortDescription": "Protects your PC and gets it out of the way while you play",
     "windows": {
       "webviewInstallMode": {

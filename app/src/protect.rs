@@ -75,6 +75,7 @@ pub fn ar(e: String) -> String {
         ("local drive paths", "مجلدات الشبكة غير مدعومة."),
         ("not inside a protected zone", "الملف ليس داخل مجلد محمي."),
         ("Defender", "تعذّر الفحص بواسطة Defender، لذلك لا نعتبر الملفات سليمة."),
+        ("only programs (.exe)", "العزل للبرامج (.exe) فقط."),
         ("could not be verified", "تعذّر التحقق من العزل، فأُغلق البرنامج."),
     ];
     match t.iter().find(|x| e.contains(x.0)) {
@@ -171,7 +172,6 @@ pub fn allowed_threats() -> Vec<String> {
 #[tauri::command(async)]
 pub fn reveal(path: String) -> Res<()> {
     let p = canon(Path::new(&path)).map_err(ar)?;
-    zone::containing(&p).map_err(ar)?;
     let explorer = PathBuf::from(std::env::var_os("SystemRoot").ok_or("SystemRoot")?).join("explorer.exe");
     Command::new(explorer).raw_arg(format!("/select,\"{}\"", p.display())).spawn().map_err(|e| e.to_string())?;
     Ok(())
@@ -295,13 +295,56 @@ pub fn programs() -> Res<Vec<Program>> {
             }
         }
     }
+    // Flagged programs from the system scan, and programs the user added by hand.
+    let sys = crate::system::load();
+    let flagged = sys.items.iter().filter(|i| i.path.to_lowercase().ends_with(".exe")).map(|i| (i.path.clone(), i.bad, i.reasons.clone()));
+    let added = added().into_iter().map(|p| (p, false, vec![]));
+    for (path, bad, reasons) in flagged.chain(added) {
+        let p = PathBuf::from(&path);
+        if !p.is_file() || out.iter().any(|x| same(Path::new(&x.path), &p)) {
+            continue;
+        }
+        let q = perms.get(&key(&p)).cloned().unwrap_or_default();
+        out.push(Program {
+            name: safe(&p.file_name().unwrap_or_default().to_string_lossy()),
+            zone: p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default(),
+            path,
+            net: q.net,
+            write: q.write,
+            strict: q.strict,
+            screen: q.screen.unwrap_or(!reasons.is_empty()),
+            bad,
+            reasons,
+        });
+    }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
+}
+fn added() -> Vec<String> {
+    crate::appdir().and_then(|d| load_json(&d.join("programs.json"))).unwrap_or_default()
+}
+#[tauri::command(async)]
+pub fn prog_add(app: AppHandle) -> Res<bool> {
+    let Some(p) = app.dialog().file().add_filter("برنامج", &["exe"]).blocking_pick_file() else { return Ok(false) };
+    let p = p.into_path().map_err(|e| e.to_string())?.to_string_lossy().to_string();
+    let _l = lock();
+    let mut l = added();
+    if !l.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
+        l.push(p);
+    }
+    save_json(&crate::appdir()?.join("programs.json"), &l)?;
+    Ok(true)
+}
+#[tauri::command(async)]
+pub fn prog_remove(path: String) -> Res<()> {
+    let _l = lock();
+    let mut l = added();
+    l.retain(|x| !x.eq_ignore_ascii_case(&path));
+    save_json(&crate::appdir()?.join("programs.json"), &l)
 }
 #[tauri::command(async)]
 pub fn set_perm(app: AppHandle, path: String, net: bool, write: bool, strict: bool, screen: bool) -> Res<()> {
     let p = canon(Path::new(&path)).map_err(ar)?;
-    zone::containing(&p).map_err(ar)?;
     let sha = sha256(&p)?;
     {
         let _l = lock();
@@ -312,10 +355,24 @@ pub fn set_perm(app: AppHandle, path: String, net: bool, write: bool, strict: bo
     log(&app, "info", &format!("تغيّرت الصلاحيات: الإنترنت {}، الكتابة {}", if net { "مسموح" } else { "ممنوع" }, if write { "مسموحة" } else { "ممنوعة" }), &p);
     Ok(())
 }
+/// Programs in old protected folders keep their folder check; anything else is scanned on its own.
+fn check(path: &str) -> Res<PathBuf> {
+    let p = canon(Path::new(path))?;
+    if zone::containing(&p).is_ok() {
+        return ops::check_launch(&p);
+    }
+    if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+        return Err("only programs (.exe) can run isolated".into());
+    }
+    if hisn::scan::scan(&p)?.findings.iter().any(|f| f.verdict == Verdict::Malicious) {
+        return Err("refused: malicious program".into());
+    }
+    Ok(p)
+}
 /// Returns true when saved permissions were dropped because the file changed.
 #[tauri::command(async)]
 pub fn launch(app: AppHandle, core: State<Core>, path: String) -> Res<bool> {
-    let exe = ops::check_launch(Path::new(&path)).map_err(|e| {
+    let exe = check(&path).map_err(|e| {
         let e = ar(e);
         log(&app, "warn", &e, Path::new(&path));
         e
@@ -330,7 +387,7 @@ pub fn launch(app: AppHandle, core: State<Core>, path: String) -> Res<bool> {
     }
     let q = if changed { Perm::default() } else { saved };
     // Anything with a warning gets its own screen unless the user chose otherwise.
-    let flagged = ops::report(&zone::containing(&exe)?)?.is_some_and(|r| r.findings.iter().any(|f| same(&f.path, &exe)));
+    let flagged = crate::system::flagged(&exe) || zone::containing(&exe).ok().and_then(|z| ops::report(&z).ok().flatten()).is_some_and(|r| r.findings.iter().any(|f| same(&f.path, &exe)));
     let private = q.screen.unwrap_or(flagged);
     if private {
         if let Some(n) = screen::anti_cheat() {
@@ -428,11 +485,11 @@ pub fn containers_clean(app: AppHandle, core: State<Core>) -> Res<usize> {
 pub fn rewatch(app: &AppHandle) {
     let core = app.state::<Core>();
     let on = settings().watch;
-    let zones: Vec<PathBuf> = zone::list().unwrap_or_default();
+    let roots = crate::system::watch_roots();
     let mut w = core.watcher.lock().unwrap();
     *w = None;
-    if on && !zones.is_empty() {
-        match watch::start(app.clone(), &zones) {
+    if on && !roots.is_empty() {
+        match watch::start(app.clone(), &roots) {
             Ok(x) => *w = Some(x),
             Err(e) => {
                 drop(w);
