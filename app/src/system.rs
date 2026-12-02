@@ -1,4 +1,4 @@
-//! Whole-PC protection: a scan of every drive (first run, and on demand) and automatic
+﻿//! Whole-PC protection: a scan of every drive (first run, and on demand) and automatic
 //! watching of new programs. No folders to pick. Game folders are never touched.
 use crate::{appdir, engine, list, log_at as log, safe, settings};
 use hisn::{quarantine, scan::{self, Verdict, PROXY}, util::*};
@@ -26,6 +26,18 @@ pub struct Item {
     pub bad: bool,
     pub reasons: Vec<String>,
     pub found: u64,
+    /// "" a file, "startup", "process" or "hosts".
+    pub kind: String,
+    /// Startup entry identity; empty for the other kinds.
+    pub id: String,
+    /// The startup command line, shown to the user.
+    pub detail: String,
+}
+impl Item {
+    /// What "trust" and duplicates are matched by.
+    pub fn key(&self) -> String {
+        if self.id.is_empty() { self.path.to_lowercase() } else { self.id.clone() }
+    }
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
@@ -37,8 +49,10 @@ pub struct Store {
     /// None until a scan ran; false when Defender's quick scan could not run.
     pub defender: Option<bool>,
     pub moved: usize,
-    /// Lower-case paths the user said they trust.
+    /// Lower-case paths (or startup ids) the user said they trust.
     pub trusted: Vec<String>,
+    /// Startup entries already known, to notice new ones.
+    pub startup_seen: Vec<String>,
 }
 #[derive(Serialize, Clone, Default)]
 pub struct Progress {
@@ -74,6 +88,9 @@ pub struct ItemView {
     reasons: Vec<String>,
     running: bool,
     exe: bool,
+    kind: String,
+    key: String,
+    detail: String,
 }
 #[derive(Serialize)]
 pub struct View {
@@ -99,6 +116,9 @@ pub fn view() -> View {
             reasons: i.reasons.clone(),
             running: running.contains(&i.path.to_lowercase()),
             exe: i.path.to_lowercase().ends_with(".exe"),
+            kind: i.kind.clone(),
+            key: i.key(),
+            detail: i.detail.clone(),
         })
         .collect();
     View { progress: PROG.lock().unwrap().clone(), last: s.last, files: s.files, drives: s.drives, items, defender_scan: s.defender, moved: s.moved }
@@ -146,12 +166,39 @@ fn interesting(p: &Path) -> bool {
 }
 
 fn upsert(s: &mut Store, i: Item) {
-    let k = i.path.to_lowercase();
+    let k = i.key();
     if s.trusted.contains(&k) {
         return;
     }
-    s.items.retain(|x| x.path.to_lowercase() != k);
+    s.items.retain(|x| x.key() != k);
     s.items.push(i);
+}
+fn item(path: &Path, reasons: Vec<String>, kind: &str) -> Item {
+    Item { path: path.to_string_lossy().into(), bad: false, reasons, found: now(), kind: kind.into(), ..Default::default() }
+}
+fn startup_item(st: &crate::audit::Startup, reasons: Vec<String>) -> Item {
+    let path = st.exe.clone().unwrap_or_else(|| PathBuf::from(&st.name));
+    Item { id: st.id(), detail: safe(&st.command), ..item(&path, reasons, "startup") }
+}
+/// Startup entries, odd running programs and the hosts file. Part of every full scan.
+fn audit_all() -> (Vec<Item>, Vec<String>) {
+    let mut out = vec![];
+    let all = crate::audit::startups(true);
+    for st in &all {
+        let r = crate::audit::judge(st);
+        if !r.is_empty() {
+            out.push(startup_item(st, r));
+        }
+    }
+    for (p, r) in crate::audit::odd_processes() {
+        out.push(item(&p, r, "process"));
+    }
+    let h = crate::audit::hosts();
+    if !h.is_empty() {
+        let f = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\drivers\etc\hosts");
+        out.push(Item { bad: h.iter().any(|x| x.contains("blocks")), ..item(&f, h, "hosts") });
+    }
+    (out, all.iter().map(|s| s.id()).collect())
 }
 
 /// A confirmed threat: quarantined when allowed, otherwise listed. Returns true when moved.
@@ -172,7 +219,7 @@ fn threat(app: &AppHandle, p: &Path, name: &str) -> bool {
         }
     }
     log(app, "bad", &format!("ملف خبيث: {}", safe(name)), p);
-    let _ = edit(|s| upsert(s, Item { path: p.to_string_lossy().into(), bad: true, reasons: vec![format!("Defender: {name}")], found: now() }));
+    let _ = edit(|s| upsert(s, Item { bad: true, ..item(p, vec![format!("Defender: {name}")], "") }));
     false
 }
 
@@ -186,7 +233,7 @@ fn quick_scan() -> Res<Vec<(PathBuf, String)>> {
     Ok(hits)
 }
 
-fn gaming(app: &AppHandle) -> bool {
+pub fn gaming(app: &AppHandle) -> bool {
     engine::engine(app).st.lock().unwrap().j.active
 }
 /// A full scan once a week, never while playing. Checked about once a minute.
@@ -256,7 +303,7 @@ pub fn sys_scan(app: AppHandle) {
                     if interesting(&p) {
                         let (v, r) = scan::signals(&p);
                         if v == Verdict::Suspicious && !r.is_empty() {
-                            found.push(Item { path: p.to_string_lossy().into(), bad: false, reasons: r, found: now() });
+                            found.push(item(&p, r, ""));
                         }
                     }
                 }
@@ -276,10 +323,16 @@ pub fn sys_scan(app: AppHandle) {
                 }
             }
         }
+        // 3. Where unknown malware settles: startup, odd running programs, the hosts file.
+        PROG.lock().unwrap().at = "برامج بدء التشغيل والعمليات".into();
+        let _ = app.emit("changed", ());
+        let (audit, seen) = audit_all();
+        found.extend(audit);
         let n = found.len();
         let _ = edit(|s| {
+            s.startup_seen = seen;
             // Earlier warnings for files that are gone, or now clean, drop out.
-            s.items.retain(|i| i.bad && Path::new(&i.path).exists());
+            s.items.retain(|i| i.bad && i.kind.is_empty() && Path::new(&i.path).exists());
             for i in found {
                 upsert(s, i);
             }
@@ -298,13 +351,89 @@ pub fn sys_scan(app: AppHandle) {
 pub fn sys_trust(app: AppHandle, path: String) -> Res<()> {
     let k = path.to_lowercase();
     edit(|s| {
-        s.items.retain(|i| i.path.to_lowercase() != k);
+        s.items.retain(|i| i.key() != k);
         if !s.trusted.contains(&k) {
             s.trusted.push(k);
         }
     })?;
-    log(&app, "info", "وثقت بملف، فلن ننبهك عنه مرة أخرى", Path::new(&path));
+    log(&app, "info", "وثقت به، فلن ننبهك عنه مرة أخرى", Path::new(""));
     Ok(())
+}
+
+/// Takes a flagged entry out of Windows startup.
+#[tauri::command(async)]
+pub fn sys_disable_startup(app: AppHandle, id: String) -> Res<String> {
+    let st = crate::audit::startups(true).into_iter().find(|s| s.id() == id).ok_or("لم يعد موجوداً في بدء التشغيل.")?;
+    let msg = crate::audit::disable(&st)?;
+    let _ = edit(|s| s.items.retain(|i| i.id != id));
+    log(&app, "info", &format!("أُزيل من بدء التشغيل: {}", safe(&st.name)), st.exe.as_deref().unwrap_or(Path::new("")));
+    Ok(msg)
+}
+
+/// About once a minute: new startup entries and odd programs that just started.
+/// The first full scan sets the baseline, so nothing here fires before it.
+pub fn watch_persistence(app: &AppHandle) {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    static TICK: AtomicU32 = AtomicU32::new(0);
+    if !settings().watch || load().last == 0 || PROG.lock().unwrap().running || BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let tasks_due = TICK.fetch_add(1, Ordering::Relaxed) % 10 == 0;
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let store = load();
+        let mut ids = crate::audit::startup_ids();
+        let entries = if tasks_due { crate::audit::startups(true) } else { vec![] };
+        if tasks_due {
+            ids.extend(entries.iter().filter(|e| e.source == "task").map(|e| e.id()));
+        } else {
+            // Tasks were not listed this time: keep the ones already known.
+            ids.extend(store.startup_seen.iter().filter(|x| x.starts_with("task:")).cloned());
+        }
+        let new: Vec<String> = ids.iter().filter(|i| !store.startup_seen.contains(i)).cloned().collect();
+        if !new.is_empty() {
+            let all = if tasks_due { entries } else { crate::audit::startups(false) };
+            for st in all.iter().filter(|s| new.contains(&s.id())) {
+                let name = st.exe.as_ref().and_then(|e| e.file_name()).map(|n| safe(&n.to_string_lossy())).unwrap_or_else(|| safe(&st.name));
+                // Known threats first: Defender looks at the program itself.
+                if let Some(exe) = st.exe.as_ref().filter(|e| e.is_file()) {
+                    if let Ok(r) = scan::scan(exe) {
+                        if let Some(f) = r.findings.iter().find(|f| f.verdict == Verdict::Malicious) {
+                            threat(&a, &f.path, f.reasons.first().map(|x| x.trim_start_matches("Defender: ")).unwrap_or("threat"));
+                            let _ = crate::audit::disable(st);
+                            continue;
+                        }
+                    }
+                }
+                let r = crate::audit::judge(st);
+                if r.is_empty() {
+                    log(&a, "info", &format!("برنامج جديد يبدأ مع Windows: {name}"), st.exe.as_deref().unwrap_or(Path::new("")));
+                    crate::notify(&a, "برنامج جديد يبدأ مع Windows", &name);
+                } else {
+                    let _ = edit(|s| upsert(s, startup_item(st, r)));
+                    log(&a, "warn", "برنامج أضاف نفسه للتشغيل مع Windows وفيه علامة خطر", st.exe.as_deref().unwrap_or(Path::new("")));
+                }
+            }
+        }
+        let known: Vec<String> = load().items.iter().map(|i| i.key()).collect();
+        for (p, r) in crate::audit::odd_processes() {
+            let k = p.to_string_lossy().to_lowercase();
+            if known.contains(&k) || store.trusted.contains(&k) {
+                continue;
+            }
+            if let Ok(rep) = scan::scan(&p) {
+                if let Some(f) = rep.findings.iter().find(|f| f.verdict == Verdict::Malicious) {
+                    threat(&a, &f.path, f.reasons.first().map(|x| x.trim_start_matches("Defender: ")).unwrap_or("threat"));
+                    continue;
+                }
+            }
+            let _ = edit(|s| upsert(s, item(&p, r, "process")));
+            log(&a, "warn", "برنامج غريب يعمل الآن من مجلد مؤقت", &p);
+        }
+        let _ = edit(|s| s.startup_seen = ids);
+        BUSY.store(false, Ordering::SeqCst);
+    });
 }
 
 // ---------- watching ----------
@@ -328,7 +457,7 @@ pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
             }
             Verdict::Suspicious => {
                 let fp = f.path.clone();
-                edit(|s| upsert(s, Item { path: fp.to_string_lossy().into(), bad: false, reasons: f.reasons.clone(), found: now() }))?;
+                edit(|s| upsert(s, item(&fp, f.reasons.clone(), "")))?;
                 log(app, "warn", "ملف مشبوه: شغّله معزولاً من حصن", &f.path);
             }
             Verdict::Notice => {}

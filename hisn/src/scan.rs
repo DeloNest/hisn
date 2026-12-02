@@ -151,7 +151,7 @@ pub fn signals(p: &Path) -> (Verdict, Vec<String>) {
 const BAD_DIGEST: i32 = 0x8009_6010_u32 as i32;
 
 /// 0 means a valid, trusted signature.
-fn trust(p: &Path) -> i32 {
+pub fn trust(p: &Path) -> i32 {
     use windows_sys::Win32::Security::WinTrust::*;
     let w = wide(p);
     unsafe {

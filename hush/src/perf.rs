@@ -25,6 +25,8 @@ pub struct Sample {
     pub vram_game: u64,
     pub vram_total: u64,
     pub ram: u32,
+    /// CPU speed as a percent of its rated (base) clock; above 100 is boost. 0 when unknown.
+    pub cpu_speed: f64,
     /// Background programs using the most CPU, percent of the whole CPU.
     pub top: Vec<(String, f64)>,
 }
@@ -35,6 +37,7 @@ pub struct Sampler {
     gmem: isize,
     cores: isize,
     procs: isize,
+    speed: isize,
     threads: f64,
     vram_total: u64,
 }
@@ -104,6 +107,7 @@ impl Sampler {
             gmem: add(q, r"\GPU Process Memory(*)\Dedicated Usage").unwrap_or(0),
             cores: add(q, r"\Processor(*)\% Processor Time")?,
             procs: add(q, r"\Process(*)\% Processor Time").unwrap_or(0),
+            speed: add(q, r"\Processor Information(_Total)\% Processor Performance").unwrap_or(0),
             threads: std::thread::available_parallelism().map(|n| n.get() as f64).unwrap_or(1.0),
             vram_total: vram_total(),
         };
@@ -158,6 +162,9 @@ impl Sampler {
             top.truncate(3);
             s.top = top.into_iter().map(|(n, v)| (n, (v * 10.0).round() / 10.0)).collect();
         }
+        if self.speed != 0 {
+            s.cpu_speed = read(self.speed, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100).first().map_or(0.0, |x| x.1);
+        }
         let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
         m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
         unsafe { GlobalMemoryStatusEx(&mut m) };
@@ -174,6 +181,8 @@ pub enum Limit {
     Gpu,
     /// One core or the whole CPU is saturated.
     Cpu,
+    /// The CPU runs below its rated speed under load: heat or a power limit.
+    Throttle,
     /// The game's graphics memory is close to the card's limit.
     Vram,
     Ram,
@@ -200,13 +209,18 @@ pub fn judge(window: &[Sample]) -> Option<(Limit, Sample)> {
         vram_game: last.vram_game,
         vram_total: last.vram_total,
         ram: last.ram,
+        cpu_speed: avg(|s| s.cpu_speed),
         top: last.top,
     };
+    // Below 80% of the rated clock while busy is not power saving: it is heat or a power limit.
+    let throttled = a.cpu_speed > 0.0 && a.cpu_speed < 80.0 && (a.cpu >= 40.0 || a.core_max >= 80.0);
     let vram = a.vram_total > 0 && a.vram_game as f64 >= a.vram_total as f64 * 0.95;
     let limit = if a.gpu_all >= 92.0 && vram {
         Limit::Vram
     } else if a.gpu_all >= 92.0 {
         Limit::Gpu
+    } else if throttled {
+        Limit::Throttle
     } else if a.cpu >= 90.0 || a.core_max >= 95.0 {
         Limit::Cpu
     } else if vram {
@@ -242,6 +256,11 @@ mod tests {
         assert_eq!(judge(&[s(50.0, 30.0, 60.0)]).unwrap().0, Limit::Headroom);
         assert_eq!(judge(&[s(80.0, 30.0, 60.0)]).unwrap().0, Limit::None);
         assert_eq!(judge(&[s(2.0, 5.0, 20.0)]).unwrap().0, Limit::Idle);
+        let mut hot = s(60.0, 70.0, 90.0);
+        hot.cpu_speed = 55.0;
+        assert_eq!(judge(&[hot.clone()]).unwrap().0, Limit::Throttle);
+        hot.cpu_speed = 120.0;
+        assert_ne!(judge(&[hot]).unwrap().0, Limit::Throttle);
         let mut bg = s(0.0, 30.0, 70.0);
         bg.gpu_all = 20.0;
         assert_eq!(judge(&[bg]).unwrap().0, Limit::Idle);

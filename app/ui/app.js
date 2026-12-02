@@ -89,7 +89,7 @@ async function go(p) {
 }
 
 /* ---------- protection (from Hisn) ---------- */
-let progs = [], def, allowed = [];
+let progs = [], def, defAge = null, allowed = [];
 const base = (p) => p.split("\\").pop();
 const tr = (r) => r.startsWith("Defender:") ? "كشفه Defender: " + r.slice(9).trim()
   : r.includes("double extension") ? "برنامج متنكر كمستند"
@@ -106,6 +106,7 @@ function protectState() {
   return y.progress.running ? ["off", "scan", "جاري فحص الجهاز", y.progress.stage === 1 ? "فحص Defender السريع للذاكرة وبرامج بدء التشغيل." : `فحصنا ${y.progress.files.toLocaleString("ar")} ملف…`, null]
     : bad ? ["bad", "shieldbad", `${bad} ملف خبيث لم يُحجر`, "انقله إلى الحجر من صفحة الحماية.", page === "protect" ? null : btn("p", null, "عرض", () => go("protect"))]
     : def === false ? ["warn", "shieldbad", "حماية Windows مطفأة", "شغّل الحماية اللحظية في Defender، فحصن لا يعوّضها.", btn("p", null, "فتح أمان Windows", () => call("open_security"))]
+    : defAge != null && defAge > 3 ? ["warn", "shieldbad", `تعريفات Defender عمرها ${defAge} أيام`, "التعريفات القديمة لا تعرف الفيروسات الجديدة. حدّثها الآن.", btn("p", "sync", "تحديث الآن", async () => { toast("جاري تحديث التعريفات…"); await call("defender_update", {}, "حُدّثت تعريفات Defender"); checkDefender(); })]
     : !y.last ? ["warn", "shieldbad", "لم يُفحص الجهاز بعد", "افحصه مرة، وبعدها نراقب كل برنامج جديد تلقائياً.", btn("p", "scan", "افحص الآن", () => call("sys_scan"))]
     : !S.watching ? ["warn", "shieldbad", "المراقبة متوقفة", "البرامج الجديدة لا تُفحص تلقائياً.", btn("p", null, "الإعدادات", () => go("set"))]
     : sus ? ["warn", "shield", `${sus} ملف مشبوه`, "لم نوقفها. شغّلها معزولة من حصن أو من قائمة الزر الأيمن.", page === "protect" ? null : btn("p", null, "عرض", () => go("protect"))]
@@ -121,27 +122,43 @@ async function enter(r) {
 }
 const runningBox = (r) => el("div", { class: "card row" }, ic("shield", "ic", true), el("div", { class: "grow" }, el("div", { class: "t1" }, base(r.path)), el("div", { class: "sub" }, (r.private ? "شاشة منفصلة" : "على شاشتك") + " · " + (r.net ? "الإنترنت مسموح" : "بلا إنترنت"))),
   r.private && btn("p", "desk", "انتقال", () => enter(r)), btn("b", "stop", "إيقاف", () => call("stop", { id: r.id })));
-const shortReason = (r) => r.includes("Windows library") ? "ينتحل مكتبة Windows" : r.includes("double extension") ? "امتداد مزدوج" : r.includes("modified after") ? "معدّل بعد توقيعه" : r.includes("text-direction") ? "اسم فيه رموز خفية" : r.includes("rarely") ? "نوع ملف نادر" : r.startsWith("Defender") ? r.replace("Defender: ", "") : tr(r);
+const shortReason = (r) => r.startsWith("startup: hidden") ? "PowerShell مخفي عند الإقلاع"
+  : r === "startup: mshta" ? "mshta عند الإقلاع"
+  : r.includes("runs a file from a user folder") ? "يشغّل ملفاً من مجلد المستخدم"
+  : r.includes("from a temporary folder") ? "يبدأ من مجلد مؤقت"
+  : r.includes("unsigned program in a user folder") ? "بلا توقيع ويبدأ مع Windows"
+  : r.startsWith("running:") ? "يعمل من مجلد مؤقت بلا توقيع"
+  : r.startsWith("hosts: blocks") ? "يحجب " + r.slice(14)
+  : r.startsWith("hosts: redirects") ? "يحوّل " + r.slice(17).replace(" to ", " إلى ")
+  : r.includes("Windows library") ? "ينتحل مكتبة Windows" : r.includes("double extension") ? "امتداد مزدوج" : r.includes("modified after") ? "معدّل بعد توقيعه" : r.includes("text-direction") ? "اسم فيه رموز خفية" : r.includes("rarely") ? "نوع ملف نادر" : r.startsWith("Defender") ? r.replace("Defender: ", "") : tr(r);
+async function unstart(i) {
+  if (!(await ask("إزالته من بدء التشغيل؟", i.name + "\nلن يبدأ مع Windows بعد الآن. البرنامج نفسه يبقى في مكانه.", "إزالة"))) return;
+  const m = await call("sys_disable_startup", { id: i.key });
+  if (m) toast(m);
+}
 function itemMenu(i, anchor) {
-  menu(anchor, el("div", { class: "mh" }, el("div", { class: "t1", dir: "auto" }, i.name), el("span", { class: "sub path", title: i.path }, i.path)), [
+  menu(anchor, el("div", { class: "mh" }, el("div", { class: "t1", dir: "auto" }, i.name), el("span", { class: "sub path", title: i.detail || i.path }, i.detail || i.path)), [
+    i.kind === "startup" && ["power", "إزالة من بدء التشغيل", () => unstart(i)],
     ["open", "عرض في المجلد", () => call("reveal", { path: i.path })],
     i.exe && !i.bad && i.running && ["play", "تشغيل نسخة معزولة بجانبه", () => call("launch", { path: i.path })],
     ["box", "نقل إلى الحجر", async () => { if (await ask("نقل إلى الحجر؟", i.name + "\nقد يتوقف البرنامج عن العمل. تقدر تسترجعه من «الحجر والسجل».", "حجر")) call("q_add", { path: i.path }, "نُقل إلى الحجر"); }, i.bad],
-    !i.bad && ["ok", "أثق به", async () => { if (await ask("تثق بهذا الملف؟", i.name + "\nلن ننبهك عنه مرة أخرى.", "أثق به")) call("sys_trust", { path: i.path }); }],
+    !i.bad && ["ok", "أثق به", async () => { if (await ask("تثق به؟", i.name + "\nلن ننبهك عنه مرة أخرى.", "أثق به")) call("sys_trust", { path: i.key }); }],
   ]);
 }
 function sysItem(i) {
   const dir = i.path.split("\\").slice(0, -1).join("\\");
   const more = icon("more", "خيارات " + i.name, (e) => itemMenu(i, e.currentTarget));
-  const main = i.bad ? btn("p", "box", "حجر", () => call("q_add", { path: i.path }, "نُقل إلى الحجر"))
+  const main = i.bad && i.kind !== "hosts" ? btn("p", "box", "حجر", () => call("q_add", { path: i.path }, "نُقل إلى الحجر"))
+    : i.kind === "startup" ? btn("p", "power", "إزالة من بدء التشغيل", () => unstart(i))
+    : i.kind === "hosts" ? btn("b", "open", "عرض الملف", () => call("reveal", { path: i.path }))
     : !i.exe ? null
     : i.running ? btn("p", "play", "أوقفه وأعد تشغيله معزولاً", async () => { if (await ask("إيقافه وتشغيله معزولاً؟", i.name + "\nسيُغلق الآن وقد تضيع أي بيانات غير محفوظة فيه، ثم يعود داخل الحاوية بلا وصول لملفاتك أو الإنترنت.", "إيقاف وإعادة")) { toast("جاري الإيقاف ثم التشغيل المعزول…"); call("sys_restart_isolated", { path: i.path }); } })
     : btn("b", "play", "تشغيل معزول", async () => { toast("جاري الفحص ثم التشغيل…"); await call("launch", { path: i.path }); });
   return el("div", { class: "row item finding", oncontextmenu: (e) => { e.preventDefault(); itemMenu(i, more); } },
-    el("div", { class: "fic " + (i.bad ? "bad" : "warn") }, ic(i.bad ? "bad" : i.exe ? "app" : "file", "", true)),
+    el("div", { class: "fic " + (i.bad ? "bad" : "warn") }, ic(i.kind === "startup" ? "power" : i.kind === "hosts" ? "globe" : i.bad ? "bad" : i.exe ? "app" : "file", "", true)),
     el("div", { class: "grow" },
       el("div", { class: "row tight", style: "gap:8px" }, el("span", { class: "t1", dir: "auto" }, i.name), ...i.reasons.map((r) => badge(i.bad ? "bad" : "warn", shortReason(r))), i.running && badge("off", "يعمل الآن")),
-      el("span", { class: "sub path", title: dir }, dir)),
+      el("span", { class: "sub path", title: i.detail || dir }, i.kind === "startup" ? "يبدأ مع Windows · " + (i.detail || dir) : i.kind === "hosts" ? "ملف hosts: يتحكم في وجهة المواقع" : dir)),
     main, more);
 }
 function stat(g, k, v, s) {
@@ -162,13 +179,22 @@ function protectPage() {
       stat("scan", y.last ? "ok" : "warn", y.last ? ago(y.last) : "لم يُفحص", "آخر فحص"),
       stat("storage", "off", y.files ? y.files.toLocaleString("ar") : "—", y.drives.length ? "ملف في " + y.drives.join("، ") : "ملف"),
       stat("eye", S.watching ? "ok" : "warn", S.watching ? "تعمل" : "متوقفة", "المراقبة التلقائية"),
-      stat("box", S.quarantine.length ? "warn" : "off", String(S.quarantine.length), "في الحجر")),
+      stat("shield", def === false ? "bad" : defAge > 3 ? "warn" : def ? "ok" : "off", def === false ? "مطفأ" : defAge == null ? "—" : defAge === 0 ? "محدّث اليوم" : `قبل ${defAge} يوم`, "تعريفات Defender")),
     S.running.length > 0 && el("h2", {}, "يعمل الآن معزولاً"), ...S.running.map(runningBox),
     bad.length > 0 && el("h2", {}, `خبيث (${bad.length})`), bad.length > 0 && el("div", { class: "card group" }, ...bad.map(sysItem)),
     sus.length > 0 && el("div", { class: "h2" }, el("h2", {}, `للمراجعة (${sus.length})`), el("span", { class: "sub" }, "مشبوه لا يعني خبيث. لم نوقف شيئاً.")),
-    sus.length > 0 && el("div", { class: "card group" }, ...sus.map(sysItem)),
+    ...[["startup", "يبدأ مع Windows"], ["process", "يعمل الآن"], ["hosts", "ملف hosts"], ["", "ملفات"]].flatMap(([k, t]) => {
+      const list = sus.filter((i) => i.kind === k);
+      return list.length && sus.length > list.length ? [el("div", { class: "sub", style: "margin:10px 0 4px" }, t), el("div", { class: "card group" }, ...list.map(sysItem))] : list.length ? [el("div", { class: "card group" }, ...list.map(sysItem))] : [];
+    }),
     !bad.length && !sus.length && y.last && el("div", { class: "card" }, empty("shield", "لا شيء يحتاج انتباهك", "حصن يفحص كل برنامج جديد يصل لمجلدك الشخصي وأقراصك الأخرى.")),
-    el("div", { class: "card only", style: "margin-top:12px" }, exp("facts", "ماذا تحمي العزلة؟",
+    el("div", { class: "card only", style: "margin-top:12px" }, exp("watch", "ماذا يراقب حصن؟",
+      row(ic("ok", "ic cok", true), "كل برنامج جديد", "في مجلدك الشخصي وأقراصك الأخرى، يفحصه Defender لحظة وصوله."),
+      row(ic("ok", "ic cok", true), "بدء التشغيل", "أي برنامج يضيف نفسه للتشغيل مع Windows أو كمهمة مجدولة، خلال دقيقة."),
+      row(ic("ok", "ic cok", true), "العمليات الغريبة", "برامج بلا توقيع تعمل من مجلد مؤقت أو التنزيلات."),
+      row(ic("ok", "ic cok", true), "ملف hosts", "إذا حجب تحديثات الحماية أو حوّل مواقع معروفة لعنوان آخر."),
+      row(ic("ok", "ic cok", true), "فحص شامل أسبوعي", "يتوقف أثناء اللعب، وفحص الملفات الجديدة ينتظر حتى تنتهي.")),
+      exp("facts", "ماذا تحمي العزلة؟",
       fact("ok", "ملفاتك الشخصية", "البرنامج المعزول لا يرى إلا مجلده."),
       fact("ok", "الإنترنت", "مقطوع إلا إذا سمحت."),
       fact("ok", "التشغيل التلقائي والمهام المجدولة", "ممنوعان."),
@@ -246,7 +272,7 @@ function appsPage() {
       hidden.length > 0 && el("div", { class: "card only tightcard", style: "margin-top:12px" }, exp("helpers", `أدوات مساعدة (${hidden.length})`, el("div", { class: "pgrid", style: "padding:12px" }, ...hidden.map(program)))),
       el("div", { class: "sub", style: "margin-top:12px" }, "الأزرار الصغيرة: الإنترنت، الشاشة المنفصلة، الحفظ. المضيئة مسموحة. الصلاحيات تُلغى تلقائياً إذا تغيّر الملف.")]];
 }
-async function checkDefender() { try { def = await invoke("defender"); } catch { def = null; } try { allowed = await invoke("allowed_threats"); } catch {} if (page === "home" || page === "protect") refresh(); }
+async function checkDefender() { try { const d = await invoke("defender"); def = d.rtp; defAge = d.age; } catch { def = null; } try { allowed = await invoke("allowed_threats"); } catch {} if (page === "home" || page === "protect") refresh(); }
 
 /* ---------- home ---------- */
 function hero() {
@@ -260,14 +286,15 @@ function hero() {
   return el("div", { class: "hero " + (a ? "on" : "") }, el("div", { class: "disc" }, ic(a ? "flash" : "game", "", true)),
     el("div", { class: "grow" }, el("h1", {}, a ? "وضع اللعب يعمل" : "جاهز للعب"), el("div", { class: "sub big" }, sub)), b);
 }
-const catName = { browsers: "المتصفحات", sync: "مزامنة الملفات", updaters: "المحدّثات وأدوات الخلفية", work: "تطبيقات العمل" };
-const catIcon = { browsers: "globe", sync: "cloud", updaters: "sync", work: "work" };
+const catName = { browsers: "المتصفحات", sync: "مزامنة الملفات", updaters: "المحدّثات وأدوات الخلفية", chat: "تطبيقات المراسلة", work: "تطبيقات العمل" };
+const catIcon = { browsers: "globe", sync: "cloud", updaters: "sync", chat: "bell", work: "work" };
 /* What holds the game back, measured every two seconds while playing. */
 const limitText = {
   gpu: ["gpu", "warn", "كرت الشاشة هو الحد", "يعمل بكامل طاقته، والمعالج فيه مجال. لفريمات أكثر خفّف من إعدادات اللعبة: الدقة أو Render Resolution، الظلال، الجسيمات، والإضاءة. لا يوجد برنامج يقدر يزيد قوة الكرت."],
   cpu: ["speed", "warn", "المعالج هو الحد", "أنشط نواة شبه ممتلئة. حصن يخفف برامج الخلفية؛ ومن اللعبة خفّف ما يعتمد على المعالج: مدى الرؤية، الحشود، والفيزياء."],
   vram: ["gpu", "warn", "ذاكرة كرت الشاشة ممتلئة", "قد تسبب تقطيعاً مفاجئاً. خفّف جودة الخامات (Texture Resolution) أو الدقة."],
   ram: ["gauge", "warn", "ذاكرة الجهاز ممتلئة", "أغلق البرامج الثقيلة قبل اللعب."],
+  throttle: ["speed", "bad", "المعالج يسخن أو مقيّد بالطاقة", "يعمل أبطأ من سرعته الأساسية وهو مشغول، وهذا سبب شائع لهبوط الفريمات المفاجئ. نظّف المراوح وفتحات التهوية، وفي اللابتوب وصّل الشاحن واختر وضع الأداء من برنامج الشركة. لا يوجد برنامج يقدر يتجاوز الحرارة."],
   none: ["ok", "ok", "توازن جيد", "الكرت مشغول بشكل صحي ولا شيء ممتلئ. لو صار فوق 90% وقت الاشتباك، خفّف المؤثرات مثل الجسيمات والظلال."],
   headroom: ["sparkle", "ok", "عندك مجال لجودة أعلى", "الكرت يعمل بأقل من طاقته والمعالج مرتاح. ارفع أولاً ما يحسّن الصورة مثل Render Resolution أو جودة الخامات، وأبقِ الكرت تحت 85% وقت الاشتباك حتى لا تطيح الفريمات. ولو الفريمات منخفضة رغم هذا، فاللعبة غالباً تحدّها: راجع Framerate Limit."],
   idle: ["info", "", "اللعبة لا ترسم الآن", "مصغّرة أو في شاشة تحميل. نكمل القياس حين ترجع لها."],
@@ -284,13 +311,18 @@ function perfCard() {
   const [g, k, t, d] = limitText[p.limit] || limitText.none;
   const vramPct = p.vram_total ? (p.vram_game / p.vram_total) * 100 : 0;
   return el("div", { class: "card group", id: "perf" },
-    row(ic(g, "ic " + (k === "warn" ? "cwarn" : k === "ok" ? "cok" : "cdim"), true), t, d),
+    row(ic(g, "ic " + (k === "bad" ? "cbad" : k === "warn" ? "cwarn" : k === "ok" ? "cok" : "cdim"), true), t, d),
     el("div", { class: "meters" },
       meter("كرت الشاشة", p.gpu_all, p.gpu_all.toFixed(0) + "%"),
       meter("أنشط نواة", p.core_max, p.core_max.toFixed(0) + "%"),
       p.vram_total > 0 && meter("ذاكرة الكرت", vramPct, gb(p.vram_game) + " / " + gb(p.vram_total) + " GB"),
-      meter("ذاكرة الجهاز", p.ram, p.ram + "%")),
-    p.top.length > 0 && el("div", { class: "item sub" }, "أكثر برامج الخلفية استهلاكاً للمعالج: ", ...p.top.map(([n, v], i) => el("span", { class: "chip", style: "margin-inline-start:4px" }, n + " " + v + "%"))));
+      meter("ذاكرة الجهاز", p.ram, p.ram + "%"),
+      p.cpu_speed > 0 && meter("سرعة المعالج من الأساسية", Math.min(100, p.cpu_speed), p.cpu_speed.toFixed(0) + "%")),
+    p.top.length > 0 && el("div", { class: "item sub" }, "أكثر برامج الخلفية استهلاكاً للمعالج: ", ...p.top.map(([n, v]) => {
+      const exe = n.toLowerCase() + ".exe", on = S.settings.extra.includes(exe);
+      return el("span", { class: "chip", style: "margin-inline-start:4px" }, n + " " + v + "%",
+        !on && el("button", { class: "chipbtn", title: "خفّفه أثناء اللعب من الآن", onclick: () => call("save_settings", { value: { ...S.settings, extra: [...S.settings.extra, exe] }, autostart: S.autostart }, "سيُخفَّف " + n + " أثناء اللعب. يُطبّق خلال ثوانٍ.") }, "خفّفه"));
+    })));
 }
 window.__TAURI__.event.listen("perf", (e) => {
   if (!S) return;
@@ -303,7 +335,7 @@ function live() {
   const n = S.eased.reduce((a, x) => a + x.count, 0);
   return [el("h2", {}, "ما الذي يحدّ الأداء"), perfCard(), el("h2", {}, "ما يفعله حصن الآن"), group(
     row("power", "وضع الطاقة", S.power ? "على «الأداء الأفضل» حتى تنتهي الجلسة." : !S.settings.power ? "مطفأ من الإعدادات." : "لم يحتج تغييراً: خطتك عالية أصلاً، أو الجهاز على البطارية.", badge(S.power ? "ok" : "", S.power ? "مرفوع" : "كما هو")),
-    row("leaf", "تطبيقات الخلفية", n ? `${n} عملية تعمل بأولوية أقل وبوضع توفير الطاقة. لا شيء أُغلق.` : S.settings.throttle ? "لا توجد تطبيقات خلفية من القائمة تعمل الآن." : "التخفيف مطفأ من الإعدادات.", badge(n ? "ok" : "", n ? String(n) : "0"))),
+    row("leaf", "تطبيقات الخلفية", n ? `${n} عملية بأولوية أقل للمعالج والقرص والذاكرة وبوضع توفير الطاقة. لا شيء أُغلق.` : S.settings.throttle ? "لا توجد تطبيقات خلفية من القائمة تعمل الآن." : "التخفيف مطفأ من الإعدادات.", badge(n ? "ok" : "", n ? String(n) : "0"))),
     S.eased.length > 0 && el("div", { class: "card only tightcard" }, exp("eased", "التطبيقات المخففة",
       el("div", { class: "chips" }, ...S.eased.map((x) => el("span", { class: "chip" }, x.count > 1 ? `${x.name} ×${x.count}` : x.name)))))];
 }
@@ -538,11 +570,13 @@ function settings() {
     group(row("game", "التفعيل التلقائي", "يبدأ عند تشغيل لعبة وينتهي بعد إغلاقها بربع دقيقة.", tog("التفعيل التلقائي", "auto")),
       row("power", "رفع وضع الطاقة", "«الأداء الأفضل» أثناء اللعب. لا نغيّر خطة اخترتها بنفسك.", tog("رفع وضع الطاقة", "power")),
       row("battery", "على البطارية أيضاً", "يستنزف البطارية ويرفع الحرارة.", tog("على البطارية أيضاً", "battery", !s.power)),
-      row("leaf", "تخفيف تطبيقات الخلفية", "أولوية أقل ووضع توفير الطاقة، مثل «وضع الكفاءة» في مدير المهام. لا يُغلق شيء.", tog("تخفيف تطبيقات الخلفية", "throttle")),
+      row("leaf", "تخفيف تطبيقات الخلفية", "أولوية أقل للمعالج والقرص والذاكرة، ووضع الكفاءة مثل مدير المهام. لا يُغلق شيء.", tog("تخفيف تطبيقات الخلفية", "throttle")),
       row("sparkle", "اقتراح ألعاب جديدة", "إذا عمل برنامج بملء الشاشة ولم نعرفه، نسألك إن كان لعبة.", tog("اقتراح ألعاب جديدة", "suggest"))),
     el("h2", {}, "ما يُخفَّف أثناء اللعب"),
-    el("div", { class: "card group" }, ...cats.map(cat)),
-    el("div", { class: "sub", style: "margin-top:8px" }, "لا نلمس أبداً: اللعبة، Anti-cheat، المشغّلات، Discord والصوت، التسجيل والبث، وبرامج كرت الشاشة."),
+    el("div", { class: "card group" }, ...cats.map(cat),
+      s.extra.length > 0 && el("div", { class: "row item" }, ic("add", "ic"), el("div", { class: "grow" }, el("div", { class: "t1" }, "أضفتها بنفسك"),
+        el("div", { class: "chips" }, ...s.extra.map((x) => el("span", { class: "chip" }, x, el("button", { class: "chipbtn", title: "إزالة", onclick: () => save({ extra: s.extra.filter((y) => y !== x) }) }, "×"))))))),
+    el("div", { class: "sub", style: "margin-top:8px" }, "تقدر تضيف أي برنامج ثقيل من بطاقة الأداء أثناء اللعب. لا نلمس أبداً: اللعبة، Anti-cheat، المشغّلات، Discord والصوت، التسجيل والبث، وبرامج كرت الشاشة."),
     el("h2", {}, "عام"), general, foot];
 }
 
