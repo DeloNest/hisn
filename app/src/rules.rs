@@ -175,7 +175,7 @@ mod tests {
             assert!(v.score < SUSPICIOUS, "{p}: {} {:?}", v.score, v.reasons);
         }
     }
-    /// Every program on this PC: cargo test -p hisnhush-app live_rules -- --ignored --nocapture
+    /// Every program on this PC: cargo test -p hisn-app live_rules -- --ignored --nocapture
     #[test]
     #[ignore]
     fn live_rules() {

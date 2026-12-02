@@ -210,7 +210,7 @@ function protectPage() {
   const bad = y.items.filter((i) => i.bad), sus = y.items.filter((i) => !i.bad);
   const [k, g, t, sub, act] = protectState();
   const scanBtn = btn(act ? "b" : "p", "scan", p.running ? "جاري الفحص…" : "فحص شامل", () => call("sys_scan"), { disabled: p.running });
-  return [
+  return [S.update && updateCard(),
     el("div", { class: "hero " + k }, el("div", { class: "disc" }, ic(g, "", true)), el("div", { class: "grow" }, el("h1", {}, t), el("div", { class: "sub big" }, sub)),
       el("div", { class: "row", style: "gap:8px" }, act && !y.last ? null : act, scanBtn)),
     p.running && el("div", { class: "card" }, el("div", { class: "row tight" }, el("span", { class: "grow t1" }, p.stage === 1 ? "فحص Defender السريع" : `فحص الأقراص · ${p.files.toLocaleString("ar")} ملف`), el("span", { class: "sub" }, p.stage === 1 ? "1 من 2" : "2 من 2")), p.at && el("span", { class: "sub path" }, p.at), el("div", { class: "prog" })),
@@ -318,6 +318,11 @@ function appsPage() {
 async function checkDefender() { try { const d = await invoke("defender"); def = d.rtp; defAge = d.age; } catch { def = null; } try { allowed = await invoke("allowed_threats"); } catch {} if (page === "home" || page === "protect") refresh(); }
 
 /* ---------- home ---------- */
+function updateCard() {
+  const u = S.update;
+  return el("div", { class: "card" }, row(ic("sync", "ic cacc", true), "يتوفر تحديث: حصن " + u.version, u.notes.split("\n")[0] || null,
+    btn("p", "sync", "تحديث", async () => { if (await ask("تحديث حصن؟", "سيُغلق حصن ويعود بعد التثبيت.\n\n" + u.notes, "تحديث")) call("update_install"); }, { disabled: u.busy })), u.busy && el("div", { class: "prog" }));
+}
 function hero() {
   const a = S.active;
   const who = S.games.length ? S.games.map((g) => g.name).join("، ") : "تفعيل يدوي";
@@ -423,7 +428,7 @@ const checkRow = ([k, g, t, d, a]) => row(ic(g, "ic " + lvl(k), k !== "info"), t
 function home() {
   const warns = checks().filter((c) => c[0] === "warn");
   const [pk, , pt, ps] = protectState();
-  return [pk === "bad" && el("div", { class: "card" }, row(ic("shieldbad", "ic cbad", true), pt, ps, btn("p", null, "عرض", () => go("protect")))), hero(), ...suggestions(),
+  return [S.update && updateCard(), pk === "bad" && el("div", { class: "card" }, row(ic("shieldbad", "ic cbad", true), pt, ps, btn("p", null, "عرض", () => go("protect")))), hero(), ...suggestions(),
     !S.autostart && el("div", { class: "card" }, row("power", "شغّل التطبيق مع Windows", "حتى يكتشف ألعابك دون أن تفتحه. يعمل بهدوء وبلا صلاحيات مسؤول.", btn("p", null, "تفعيل", () => call("save_settings", { value: S.settings, autostart: true }, "سيبدأ مع Windows")))),
     ...(S.active ? live() : plan()),
     warns.length > 0 && el("h2", {}, "يستحق النظر"), ...warns.slice(0, 3).map((c) => el("div", { class: "card group" }, checkRow(c))),
@@ -603,7 +608,9 @@ function settings() {
     row("bell", "الإشعارات", "عند ملف خبيث أو مشبوه.", tog("الإشعارات", "notify")),
     row("theme", "المظهر", null, el("select", { "aria-label": "المظهر", onchange: (e) => save({ theme: e.target.value }) }, ...[["system", "حسب Windows"], ["light", "فاتح"], ["dark", "داكن"]].map(([v, t]) => el("option", { value: v, selected: s.theme === v }, t)))),
     row("bg", "البقاء في الخلفية عند الإغلاق", "للإنهاء: زر يمين على الأيقونة قرب الساعة.", tog("البقاء في الخلفية", "background")));
-  const foot = el("div", { class: "sub", style: "margin-top:16px" }, "حصن " + S.version + " · نسخة تجريبية محلية");
+  const foot = [el("h2", {}, "التحديثات"), S.update && updateCard(),
+    group(row("sync", "الإصدار " + S.version, "يبحث في GitHub مرتين يومياً. التحديثات موقّعة، ولا يُثبّت إلا ما وقّعناه.", btn("b", null, "بحث عن تحديث", async () => { const r = await call("update_check"); if (r === false) toast("عندك أحدث إصدار."); })),
+      row("power", "التحديث التلقائي", "يثبّت حين تكون النافذة مغلقة، ولا تلعب، ولا يعمل برنامج معزول.", tog("التحديث التلقائي", "auto_update")))];
   if (section === "protect") return [el("h1", { class: "top" }, "إعدادات الحماية"),
     group(row("eye", "مراقبة البرامج الجديدة", "يفحص كل برنامج يصل إلى مجلدك الشخصي وأقراصك الأخرى، وفحص شامل كل أسبوع. يتوقف أثناء اللعب.", tog("المراقبة", "watch")),
       row("box", "حجر الخبيث تلقائياً", "ما يؤكده Defender فقط. المشبوه يُعرض عليك ولا يُوقف.", tog("الحجر التلقائي", "auto_quarantine")),

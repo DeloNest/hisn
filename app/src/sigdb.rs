@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert_eq!(v[1], [0xff; 16]);
     }
-    /// Real list on this PC: cargo test -p hisnhush-app live_lookup -- --ignored --nocapture
+    /// Real list on this PC: cargo test -p hisn-app live_lookup -- --ignored --nocapture
     #[test]
     #[ignore]
     fn live_lookup() {
