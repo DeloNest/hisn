@@ -260,6 +260,7 @@ pub struct Program {
     screen: bool,
     bad: bool,
     reasons: Vec<String>,
+    added: bool,
 }
 
 #[tauri::command(async)]
@@ -290,6 +291,7 @@ pub fn programs() -> Res<Vec<Program>> {
                         screen: q.screen.unwrap_or(f.is_some()),
                         bad: f.is_some_and(|f| f.verdict == Verdict::Malicious),
                         reasons: f.map(|f| f.reasons.clone()).unwrap_or_default(),
+                        added: false,
                     });
                 }
             }
@@ -297,9 +299,9 @@ pub fn programs() -> Res<Vec<Program>> {
     }
     // Flagged programs from the system scan, and programs the user added by hand.
     let sys = crate::system::load();
-    let flagged = sys.items.iter().filter(|i| i.path.to_lowercase().ends_with(".exe")).map(|i| (i.path.clone(), i.bad, i.reasons.clone()));
-    let added = added().into_iter().map(|p| (p, false, vec![]));
-    for (path, bad, reasons) in flagged.chain(added) {
+    let flagged = sys.items.iter().filter(|i| i.path.to_lowercase().ends_with(".exe")).map(|i| (i.path.clone(), i.bad, i.reasons.clone(), false));
+    let added = added().into_iter().map(|p| (p, false, vec![], true));
+    for (path, bad, reasons, added) in flagged.chain(added) {
         let p = PathBuf::from(&path);
         if !p.is_file() || out.iter().any(|x| same(Path::new(&x.path), &p)) {
             continue;
@@ -315,6 +317,7 @@ pub fn programs() -> Res<Vec<Program>> {
             screen: q.screen.unwrap_or(!reasons.is_empty()),
             bad,
             reasons,
+            added,
         });
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));

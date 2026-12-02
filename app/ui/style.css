@@ -149,3 +149,23 @@ dialog footer { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding
 .bar { height: 4px; border-radius: 2px; background: var(--sub-h); margin-top: 6px; overflow: hidden; }
 .bar > span { display: block; height: 100%; border-radius: 2px; background: var(--acc); transition: width .5s cubic-bezier(0,0,0,1); }
 .meter.hot .bar > span { background: var(--warn); } .meter.hot .t1 { color: var(--warn); }
+
+/* status tiles */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 8px; }
+.stat { background: var(--card); border: 1px solid var(--card-stroke); border-radius: 4px; padding: 12px 14px; background-clip: padding-box; }
+.stat .v { font: 600 20px/28px "Segoe UI Variable Display", "Segoe UI", sans-serif; margin-top: 4px; }
+.stat .ic { width: 16px; height: 16px; }
+@media (max-width: 900px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+/* finding and program icons */
+.fic { width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--sub-h); color: var(--fg2); }
+.fic .i { width: 20px; height: 20px; }
+.fic.warn { background: var(--warn-bg); color: var(--warn); } .fic.bad { background: var(--bad-bg); color: var(--bad); }
+.finding { gap: 12px; }
+.finding .t1, .prog-card .t1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.prog-card { padding: 12px 16px; }
+.prog-card.live { border-color: var(--acc); }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-inline-start: 48px; }
+.pill { all: unset; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; color: var(--fg2); background: var(--sub-p); border: 1px solid var(--card-stroke); transition: background .083s; }
+.pill .i { width: 14px; height: 14px; }
+.pill:hover { background: var(--sub-h); color: var(--fg); }
+.pill.on { color: var(--warn); background: var(--warn-bg); }
