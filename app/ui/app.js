@@ -62,9 +62,19 @@ function ask(title, text, yes, danger) {
   });
 }
 
-const pages = { home: ["الرئيسية", "home", home], protect: ["الحماية", "shield", protectPage], apps: ["البرامج المعزولة", "app", appsPage], games: ["الألعاب", "game", gamesPage], tune: ["التحسينات", "speed", tune], act: ["النشاط", "record", activity], set: ["الإعدادات", "set", settings] };
+const pages = { protect: ["الحالة", "shield", protectPage], apps: ["البرامج المعزولة", "app", appsPage], act: ["الحجر والسجل", "record", activity], home: ["الرئيسية", "home", home], games: ["الألعاب", "game", gamesPage], tune: ["التحسينات", "speed", tune], set: ["الإعدادات", "set", settings] };
+/* Two sections, one app: protection and games share the tray icon, the settings and the log. */
+const sections = { protect: ["الحماية", "shield", ["protect", "apps", "act", "set"]], games: ["الألعاب", "game", ["home", "games", "tune", "set"]] };
+let section = localStorage.getItem("section") || "games";
+const lastPage = { protect: "protect", games: "home" };
+function sectionBar() {
+  const y = S && S.system, bad = y ? y.items.some((i) => i.bad) : false, sus = y ? y.items.length > 0 : false;
+  $("sect").replaceChildren(...Object.entries(sections).map(([k, [t, g]]) => el("button", { role: "tab", "aria-selected": String(k === section), tabIndex: -1, onclick: () => { if (k !== section) { lastPage[section] = page; section = k; localStorage.setItem("section", k); go(lastPage[k]); } } },
+    ic(g, "", k === section), el("span", {}, t), k === "protect" && (bad || sus) && el("span", { class: "dot" + (bad ? " bad" : "") }))));
+}
 function nav() {
-  $("nav").replaceChildren(...Object.entries(pages).map(([k, [t, g]]) => {
+  sectionBar();
+  $("nav").replaceChildren(...sections[section][2].map((k) => [k, pages[k]]).map(([k, [t, g]]) => {
     const on = k === page;
     return el("button", { class: k === "set" ? "push" : "", "aria-label": t, title: t, "aria-current": on ? "page" : "false", onclick: () => go(k) }, ic(g, "", on), el("span", {}, t),
       k === "games" && S && S.suggested.length > 0 && el("span", { class: "count" }, String(S.suggested.length)),
@@ -72,6 +82,7 @@ function nav() {
   }));
 }
 async function go(p) {
+  if (!sections[section][2].includes(p)) { section = Object.keys(sections).find((k) => sections[k][2].includes(p)); localStorage.setItem("section", section); }
   page = p; await refresh(true);
   document.querySelector("main").scrollTop = 0;
   const e = $("page"); e.classList.remove("in"); void e.offsetWidth; e.classList.add("in");
@@ -148,7 +159,9 @@ function sysItem(i) {
   return el("div", { class: "row item" }, ic(i.bad ? "bad" : "warn", "ic " + (i.bad ? "cbad" : "cwarn"), true),
     el("div", { class: "grow" }, el("div", { class: "t1" }, i.name), path(dir), el("div", { class: "sub" }, i.reasons.map(tr).join("، "))),
     i.running && badge("warn", "يعمل الآن خارج العزل"),
-    i.exe && !i.bad && btn("b", "play", "تشغيل معزول", run),
+    i.exe && !i.bad && (i.running
+      ? btn("p", "play", "أوقفه وأعد تشغيله معزولاً", async () => { if (await ask("إيقافه وتشغيله معزولاً؟", i.name + "\nسيُغلق الآن وقد تضيع أي بيانات غير محفوظة فيه، ثم يعود داخل الحاوية بلا وصول لملفاتك أو الإنترنت.", "إيقاف وإعادة")) { toast("جاري الإيقاف ثم التشغيل المعزول…"); call("sys_restart_isolated", { path: i.path }); } })
+      : btn("b", "play", "تشغيل معزول", run)),
     icon("open", "عرض في المجلد", () => call("reveal", { path: i.path })),
     icon("box", "نقل إلى الحجر", async () => { if (await ask("نقل إلى الحجر؟", i.name + "\nقد يتوقف البرنامج عن العمل. تقدر تسترجعه من «النشاط».", "حجر")) call("q_add", { path: i.path }, "نُقل إلى الحجر"); }),
     !i.bad && icon("ok", "أثق به", async () => { if (await ask("تثق بهذا الملف؟", i.name + "\nلن ننبهك عنه مرة أخرى.", "أثق به")) call("sys_trust", { path: i.path }); }));
@@ -332,9 +345,8 @@ function home() {
   const warns = checks().filter((c) => c[0] === "warn");
   const [pk, pg, pt, ps, pb] = protectState();
   const protectCard = el("div", { class: "card" }, row(ic(pg, "ic " + (pk === "bad" ? "cbad" : pk === "warn" ? "cwarn" : pk === "ok" ? "cok" : "cdim"), true), pt, ps, pb || btn("b", null, "عرض", () => go("protect"))));
-  return [pk === "bad" ? protectHero() : hero(), ...suggestions(),
+  return [pk === "bad" ? el("div", { class: "card" }, row(ic("shieldbad", "ic cbad", true), pt, ps, btn("p", null, "عرض", () => { section = "protect"; localStorage.setItem("section", "protect"); go("protect"); }))) : null, hero(), ...suggestions(),
     !S.autostart && el("div", { class: "card" }, row("power", "شغّل التطبيق مع Windows", "حتى يكتشف ألعابك دون أن تفتحه. يعمل بهدوء وبلا صلاحيات مسؤول.", btn("p", null, "تفعيل", () => call("save_settings", { value: S.settings, autostart: true }, "سيبدأ مع Windows")))),
-    el("h2", {}, "الحماية"), protectCard, ...S.running.map(runningBox),
     ...(S.active ? live() : plan()),
     warns.length > 0 && el("h2", {}, "يستحق النظر"), ...warns.slice(0, 3).map((c) => el("div", { class: "card group" }, checkRow(c))),
     warns.length > 3 && el("div", { class: "foot" }, btn("b", null, "كل الملاحظات", () => go("tune"))),
@@ -608,5 +620,5 @@ window.addEventListener("focus", () => { document.body.classList.remove("inactiv
 theme();
 window.__TAURI__.event.listen("changed", () => refresh(false));
 setInterval(() => { if (S && S.active && page === "home" && !document.querySelector("dialog[open]")) refresh(false); }, 30000);
-go("home");
+go(section === "protect" ? "protect" : "home");
 checkDefender();
