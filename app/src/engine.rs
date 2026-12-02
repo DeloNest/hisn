@@ -480,6 +480,7 @@ pub fn run(app: AppHandle) {
                 crate::auto_clean(&app);
                 crate::system::auto_scan(&app);
                 crate::system::watch_persistence(&app);
+                crate::sigdb::auto_update(&app);
             }
             n = n.wrapping_add(1);
             let (active, pids, names) = {
