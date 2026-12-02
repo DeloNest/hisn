@@ -107,11 +107,17 @@ function protectState() {
     : bad ? ["bad", "shieldbad", `${bad} ملف خبيث لم يُحجر`, "انقله إلى الحجر من صفحة الحماية.", page === "protect" ? null : btn("p", null, "عرض", () => go("protect"))]
     : def === false ? ["warn", "shieldbad", "حماية Windows مطفأة", "شغّل الحماية اللحظية في Defender، فحصن لا يعوّضها.", btn("p", null, "فتح أمان Windows", () => call("open_security"))]
     : defAge != null && defAge > 3 ? ["warn", "shieldbad", `تعريفات Defender عمرها ${defAge} أيام`, "التعريفات القديمة لا تعرف الفيروسات الجديدة. حدّثها الآن.", btn("p", "sync", "تحديث الآن", async () => { toast("جاري تحديث التعريفات…"); await call("defender_update", {}, "حُدّثت تعريفات Defender"); checkDefender(); })]
+    : !y.sig_count && !y.sig_busy ? ["warn", "shieldbad", "قاعدة بصمات الفيروسات غير منزّلة", "حصن يتعرف بها على ملايين الفيروسات المعروفة حتى بدون Defender. التنزيل مرة واحدة (حوالي 200 ميجا) ثم تحديث يومي صغير.", btn("p", "down", "تنزيل الآن", sigUpdate)]
     : !y.last ? ["warn", "shieldbad", "لم يُفحص الجهاز بعد", "افحصه مرة، وبعدها نراقب كل برنامج جديد تلقائياً.", btn("p", "scan", "افحص الآن", () => call("sys_scan"))]
     : !S.watching ? ["warn", "shieldbad", "المراقبة متوقفة", "البرامج الجديدة لا تُفحص تلقائياً.", btn("p", null, "الإعدادات", () => go("set"))]
     : sus ? ["warn", "shield", `${sus} ملف مشبوه`, "لم نوقفها. شغّلها معزولة من حصن أو من قائمة الزر الأيمن.", page === "protect" ? null : btn("p", null, "عرض", () => go("protect"))]
     : allowed.length ? ["warn", "shieldbad", "تهديدات مسموحة في Defender", "سمحت سابقاً بـ: " + allowed.join("، ") + ". لن يكشفها الفحص.", btn("p", null, "مراجعة", () => call("open_security"))]
     : ["ok", "shield", "جهازك تحت المراقبة", "كل برنامج جديد يصل لأقراصك يُفحص تلقائياً.", null];
+}
+async function sigUpdate() {
+  toast("جاري تنزيل قاعدة البصمات… قد يأخذ بضع دقائق.");
+  const m = await call("sigdb_update");
+  if (m) toast(m);
 }
 function protectHero() {
   const [k, g, t, s, b] = protectState();
@@ -179,7 +185,7 @@ function protectPage() {
     p.running && el("div", { class: "card" }, el("div", { class: "row tight" }, el("span", { class: "grow t1" }, p.stage === 1 ? "فحص Defender السريع" : `فحص الأقراص · ${p.files.toLocaleString("ar")} ملف`), el("span", { class: "sub" }, p.stage === 1 ? "1 من 2" : "2 من 2")), p.at && el("span", { class: "sub path" }, p.at), el("div", { class: "prog" })),
     el("div", { class: "stats" },
       stat("scan", y.last ? "ok" : "warn", y.last ? ago(y.last) : "لم يُفحص", "آخر فحص"),
-      stat("storage", "off", y.files ? y.files.toLocaleString("ar") : "—", y.drives.length ? "ملف في " + y.drives.join("، ") : "ملف"),
+      stat("lock", y.sig_busy ? "off" : y.sig_count ? "ok" : "warn", y.sig_busy ? "يُحدَّث…" : y.sig_count ? (y.sig_count / 1e6).toFixed(1) + " مليون" : "غير منزّلة", "بصمات فيروسات معروفة"),
       stat("eye", S.watching ? "ok" : "warn", S.watching ? "تعمل" : "متوقفة", "المراقبة التلقائية"),
       stat("shield", def === false ? "bad" : defAge > 3 ? "warn" : def ? "ok" : "off", def === false ? "مطفأ" : defAge == null ? "—" : defAge === 0 ? "محدّث اليوم" : `قبل ${defAge} يوم`, "تعريفات Defender")),
     S.running.length > 0 && el("h2", {}, "يعمل الآن معزولاً"), ...S.running.map(runningBox),
@@ -191,7 +197,8 @@ function protectPage() {
     }),
     !bad.length && !sus.length && y.last && el("div", { class: "card" }, empty("shield", "لا شيء يحتاج انتباهك", "حصن يفحص كل برنامج جديد يصل لمجلدك الشخصي وأقراصك الأخرى.")),
     el("div", { class: "card only", style: "margin-top:12px" }, exp("watch", "ماذا يراقب حصن؟",
-      row(ic("ok", "ic cok", true), "كل برنامج جديد", "في مجلدك الشخصي وأقراصك الأخرى، يفحصه Defender لحظة وصوله."),
+      row(ic("ok", "ic cok", true), "كل برنامج جديد", "في مجلدك الشخصي وأقراصك الأخرى: يُقارن بقاعدة البصمات ويفحصه Defender لحظة وصوله."),
+      row(ic("ok", "ic cok", true), "حتى بدون Defender", "قاعدة بصمات حصن الخاصة (VirusShare) تتحدّث يومياً، وعلامات الخطر والقفل والعزل تعمل وحدها."),
       row(ic("ok", "ic cok", true), "البرامج الغريبة", "برنامج جديد من الإنترنت بلا توقيع يُقفل ويعمل معزولاً دائماً، حتى من Explorer."),
       row(ic("ok", "ic cok", true), "بدء التشغيل", "أي برنامج يضيف نفسه للتشغيل مع Windows أو كمهمة مجدولة، خلال دقيقة."),
       row(ic("ok", "ic cok", true), "العمليات الغريبة", "برامج بلا توقيع تعمل من مجلد مؤقت أو التنزيلات."),

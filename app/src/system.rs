@@ -103,6 +103,9 @@ pub struct View {
     items: Vec<ItemView>,
     defender_scan: Option<bool>,
     moved: usize,
+    sig_count: u64,
+    sig_updated: u64,
+    sig_busy: bool,
 }
 pub fn view() -> View {
     let s = load();
@@ -123,7 +126,7 @@ pub fn view() -> View {
             detail: i.detail.clone(),
         })
         .collect();
-    View { progress: PROG.lock().unwrap().clone(), last: s.last, files: s.files, drives: s.drives, items, defender_scan: s.defender, moved: s.moved }
+    View { progress: PROG.lock().unwrap().clone(), last: s.last, files: s.files, drives: s.drives, items, defender_scan: s.defender, moved: s.moved, sig_count: crate::sigdb::meta().count, sig_updated: crate::sigdb::meta().updated, sig_busy: crate::sigdb::busy() }
 }
 pub fn flagged(p: &Path) -> bool {
     let k = key(p);
@@ -187,13 +190,18 @@ fn audit_all() -> (Vec<Item>, Vec<String>) {
     let mut out = vec![];
     let all = crate::audit::startups(true);
     for st in &all {
+        if st.exe.as_ref().is_some_and(|e| crate::sigdb::known(e)) {
+            out.push(Item { bad: true, ..startup_item(st, vec![format!("Defender: {SIG}")]) });
+            continue;
+        }
         let r = crate::audit::judge(st);
         if !r.is_empty() {
             out.push(startup_item(st, r));
         }
     }
     for (p, r) in crate::audit::odd_processes() {
-        out.push(item(&p, r, "process"));
+        let bad = crate::sigdb::known(&p);
+        out.push(Item { bad, ..item(&p, if bad { vec![format!("Defender: {SIG}")] } else { r }, "process") });
     }
     let h = crate::audit::hosts();
     if !h.is_empty() {
@@ -302,6 +310,12 @@ pub fn sys_scan(app: AppHandle) {
                         continue;
                     }
                     files += 1;
+                    if interesting(&p) && crate::sigdb::known(&p) {
+                        if threat(&app, &p, SIG) {
+                            moved += 1;
+                        }
+                        continue;
+                    }
                     if interesting(&p) {
                         let (v, r) = scan::signals(&p);
                         if v == Verdict::Suspicious && !r.is_empty() {
@@ -398,7 +412,12 @@ pub fn watch_persistence(app: &AppHandle) {
             let all = if tasks_due { entries } else { crate::audit::startups(false) };
             for st in all.iter().filter(|s| new.contains(&s.id())) {
                 let name = st.exe.as_ref().and_then(|e| e.file_name()).map(|n| safe(&n.to_string_lossy())).unwrap_or_else(|| safe(&st.name));
-                // Known threats first: Defender looks at the program itself.
+                // Known threats first: the fingerprint list, then Defender.
+                if let Some(exe) = st.exe.as_ref().filter(|e| crate::sigdb::known(e)) {
+                    threat(&a, exe, SIG);
+                    let _ = crate::audit::disable(st);
+                    continue;
+                }
                 if let Some(exe) = st.exe.as_ref().filter(|e| e.is_file()) {
                     if let Ok(r) = scan::scan(exe) {
                         if let Some(f) = r.findings.iter().find(|f| f.verdict == Verdict::Malicious) {
@@ -422,6 +441,10 @@ pub fn watch_persistence(app: &AppHandle) {
         for (p, r) in crate::audit::odd_processes() {
             let k = p.to_string_lossy().to_lowercase();
             if known.contains(&k) || store.trusted.contains(&k) {
+                continue;
+            }
+            if crate::sigdb::known(&p) {
+                threat(&a, &p, SIG);
                 continue;
             }
             if let Ok(rep) = scan::scan(&p) {
@@ -450,8 +473,21 @@ pub fn wants(app: &AppHandle, p: &Path) -> bool {
     interesting(p) && !skipped(p.parent().unwrap_or(p), &skip_dirs(app)) && !load().trusted.contains(&key(p))
 }
 /// One new or changed program: Defender plus the warning signs.
+pub const SIG: &str = "بصمة فيروس معروف (VirusShare)";
 pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
-    let r = scan::scan(p)?;
+    if crate::sigdb::known(p) {
+        threat(app, p, SIG);
+        return Ok(());
+    }
+    // Without Defender (removed or broken), Hisn's own signs still apply.
+    let r = match scan::scan(p) {
+        Ok(r) => r,
+        Err(e) if !p.exists() || e.contains("os error 32") => return Err(e),
+        Err(_) => {
+            let (verdict, reasons) = scan::signals(p);
+            scan::Report { target: p.to_path_buf(), files: 1, skipped: vec![], findings: if reasons.is_empty() { vec![] } else { vec![scan::Finding { path: p.to_path_buf(), verdict, reasons }] } }
+        }
+    };
     for f in &r.findings {
         match f.verdict {
             Verdict::Malicious => {
