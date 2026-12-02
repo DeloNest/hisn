@@ -317,8 +317,16 @@ pub fn sys_scan(app: AppHandle) {
                         continue;
                     }
                     if interesting(&p) {
-                        let (v, r) = scan::signals(&p);
-                        if v == Verdict::Suspicious && !r.is_empty() {
+                        let (v, mut r) = scan::signals(&p);
+                        let unsigned = r.iter().any(|x| x.contains("unsigned"));
+                        r.retain(|x| !x.contains("unsigned"));
+                        let exe = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+                        if exe && unsigned {
+                            if let Some(j) = crate::rules::judge(&p).filter(|j| j.score >= crate::rules::SUSPICIOUS) {
+                                r.extend(j.reasons);
+                            }
+                        }
+                        if (v == Verdict::Suspicious || r.iter().any(|x| x.starts_with("rules:"))) && !r.is_empty() {
                             found.push(item(&p, r, ""));
                         }
                     }
@@ -501,9 +509,21 @@ pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
             Verdict::Notice => {}
         }
     }
-    // Defender found nothing, yet nobody vouches for it: a new unsigned program from the internet
-    // is locked, so a double-click starts it inside a container instead of on the real system.
-    if p.exists() && settings().auto_isolate && is_stranger(p) {
+    if !p.exists() {
+        return Ok(());
+    }
+    let program = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+    let mut risky = false;
+    if program && scan::trust(p) != 0 {
+        if let Some(v) = crate::rules::judge(p).filter(|v| v.score >= crate::rules::SUSPICIOUS) {
+            risky = v.score >= crate::rules::DANGEROUS;
+            edit(|s| upsert(s, item(p, v.reasons.clone(), "")))?;
+            log(app, "warn", if risky { "برنامج خطير على الأرجح: تصرفاته تشبه الفيروسات" } else { "برنامج فيه تصرفات مشبوهة" }, p);
+        }
+    }
+    // Nobody vouches for it: a new unsigned program from the internet, or one that looks
+    // dangerous, is locked so a double-click starts it inside a container.
+    if settings().auto_isolate && (is_stranger(p) || (risky && !load().trusted.contains(&key(p)))) {
         lock_program(app, p)?;
     }
     Ok(())
