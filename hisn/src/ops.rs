@@ -14,7 +14,7 @@ fn registered(p: &Path) -> Res<PathBuf> {
     }
 }
 /// Files the user restored on purpose: not auto-quarantined again, still refused at launch.
-fn kept() -> Res<Vec<String>> {
+pub fn kept() -> Res<Vec<String>> {
     load_json(&state()?.join("kept.json"))
 }
 pub struct Moved {
@@ -80,7 +80,9 @@ pub fn restore(id: &str) -> Res<PathBuf> {
         save_json(&state()?.join("kept.json"), &k)?; // before the file reappears, or the watcher re-takes it
     }
     let p = quarantine::restore(id)?;
-    // The launch gate must know about it.
-    scan_new(&p, false)?;
+    // Files from an old protected folder: the launch gate must know about it.
+    if zone::containing(&p).is_ok() {
+        let _ = scan_new(&p, false);
+    }
     Ok(p)
 }

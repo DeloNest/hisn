@@ -156,7 +156,9 @@ fn upsert(s: &mut Store, i: Item) {
 
 /// A confirmed threat: quarantined when allowed, otherwise listed. Returns true when moved.
 fn threat(app: &AppHandle, p: &Path, name: &str) -> bool {
-    if settings().auto_quarantine {
+    // Restored by the user on purpose: listed, never quarantined again.
+    let kept = hisn::ops::kept().unwrap_or_default();
+    if settings().auto_quarantine && !sha256(p).is_ok_and(|h| kept.contains(&h)) {
         match quarantine::add(p, &format!("Defender: {name}")) {
             Ok(_) => {
                 log(app, "bad", &format!("ملف خبيث نُقل إلى الحجر ({})", safe(name)), p);
@@ -182,6 +184,17 @@ fn quick_scan() -> Res<Vec<(PathBuf, String)>> {
         return Err(format!("quick scan failed ({:?})", o.status.code()));
     }
     Ok(hits)
+}
+
+fn gaming(app: &AppHandle) -> bool {
+    engine::engine(app).st.lock().unwrap().j.active
+}
+/// A full scan once a week, never while playing. Checked about once a minute.
+pub fn auto_scan(app: &AppHandle) {
+    let s = settings();
+    if s.setup && s.watch && now().saturating_sub(load().last) > 7 * 86400 && !gaming(app) && !PROG.lock().unwrap().running {
+        sys_scan(app.clone());
+    }
 }
 
 #[tauri::command]
@@ -249,6 +262,12 @@ pub fn sys_scan(app: AppHandle) {
                 }
                 if tick.elapsed().as_millis() > 700 {
                     tick = Instant::now();
+                    // A game started: the disk and CPU are the game's until it ends.
+                    while gaming(&app) {
+                        PROG.lock().unwrap().at = "متوقف مؤقتاً أثناء اللعب".into();
+                        let _ = app.emit("changed", ());
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                    }
                     let mut g = PROG.lock().unwrap();
                     g.files = files;
                     g.at = safe(&dir.to_string_lossy());

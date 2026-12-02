@@ -38,8 +38,6 @@ pub struct Settings {
     pub notify: bool,
     pub background: bool,
     pub theme: String,
-    /// Install updates by themselves when the window is closed and no game is running.
-    pub auto_update: bool,
     /// Daily: old temporary files, crash reports, and Recycle Bin items older than 30 days.
     pub clean_auto: bool,
     /// Scan new files in protected folders as they arrive.
@@ -51,7 +49,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), auto_update: false, clean_auto: false, watch: true, auto_quarantine: true, setup: false }
+        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), clean_auto: false, watch: true, auto_quarantine: true, setup: false }
     }
 }
 
@@ -71,8 +69,8 @@ pub struct GameList {
     pub dismissed: Vec<String>,
 }
 
-/// %LOCALAPPDATA%HisnHush: this app's own settings and activity. Games and protected
-/// folders stay where Hush and Hisn keep them, so both carry over as they are.
+/// %LOCALAPPDATA%\\HisnHush: this app's own settings, scan results and activity. Games stay
+/// in Hush's folder and the quarantine in Hisn's, so both carry over as they are.
 pub fn appdir() -> Res<PathBuf> {
     let d = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?).join("HisnHush");
     fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -620,7 +618,7 @@ fn main() {
         .manage(ArtCache(Mutex::new(Default::default())))
         .invoke_handler(tauri::generate_handler![
             snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
-            protect::defender, protect::allowed_threats, protect::reveal, protect::open_security, protect::zone_add, protect::zone_remove, protect::zone_scan,
+            protect::defender, protect::allowed_threats, protect::reveal, protect::open_security,
             protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated
         ])
         .setup(|app| {
