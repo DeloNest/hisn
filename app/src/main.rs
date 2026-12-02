@@ -330,6 +330,18 @@ fn game_art(app: AppHandle, id: String) -> Option<String> {
     cache.0.lock().unwrap().insert(id, v.clone());
     v
 }
+/// A program's own icon for its card; read from the file, never by running it.
+#[tauri::command(async)]
+fn prog_icon(app: AppHandle, path: String) -> Option<String> {
+    let k = format!("p:{}", path.to_lowercase());
+    let cache = app.state::<ArtCache>();
+    if let Some(v) = cache.0.lock().unwrap().get(&k) {
+        return v.clone();
+    }
+    let v = hush::icon::png(Path::new(&path), 64).map(|b| format!("data:image/png;base64,{}", base64(&b)));
+    cache.0.lock().unwrap().insert(k, v.clone());
+    v
+}
 struct ArtCache(Mutex<std::collections::HashMap<String, Option<String>>>);
 
 fn base64(b: &[u8]) -> String {
@@ -607,7 +619,7 @@ fn main() {
         .manage(protect::Core::default())
         .manage(ArtCache(Mutex::new(Default::default())))
         .invoke_handler(tauri::generate_handler![
-            snapshot, boost, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
+            snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
             protect::defender, protect::allowed_threats, protect::reveal, protect::open_security, protect::zone_add, protect::zone_remove, protect::zone_scan,
             protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated
         ])
