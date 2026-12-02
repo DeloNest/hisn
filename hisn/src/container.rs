@@ -1,4 +1,4 @@
-//! Kernel-enforced launch: AppContainer/LPAC token and job, both set at process creation.
+﻿//! Kernel-enforced launch: AppContainer/LPAC token and job, both set at process creation.
 use crate::util::*;
 use serde::{Deserialize, Serialize};
 use std::{ffi::{c_void, OsStr}, fs, mem::{size_of, size_of_val, zeroed}, os::windows::{fs::OpenOptionsExt, process::CommandExt}, path::{Path, PathBuf}, process::Command, ptr::{null, null_mut}};
@@ -204,7 +204,9 @@ pub fn run(exe: &Path, args: &[String], o: &Opts) -> Res<u32> {
         return Err("refusing to launch from an elevated Hisn".into());
     }
     let exe = canon(exe)?;
-    if !exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+    // A program locked on arrival keeps its .exe name with ".hisn" added; Windows runs it all the same.
+    let l = exe.to_string_lossy().to_lowercase();
+    if !l.ends_with(".exe") && !l.ends_with(".exe.hisn") {
         return Err("only .exe files can be launched".into());
     }
     // Hold the image against replacement until it exits.

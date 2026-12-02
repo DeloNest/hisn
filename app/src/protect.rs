@@ -173,6 +173,7 @@ pub struct Program {
     bad: bool,
     reasons: Vec<String>,
     added: bool,
+    locked: bool,
 }
 
 /// Flagged programs from the system scan, then programs the user added by hand.
@@ -192,19 +193,21 @@ pub fn programs() -> Res<Vec<Program>> {
     }
     let flagged = flagged.into_iter();
     let added = added().into_iter().map(|p| (p, false, vec![], true));
-    for (path, bad, reasons, added) in flagged.chain(added) {
+    let locked = crate::system::locked().into_iter().map(|p| (p.to_string_lossy().to_string(), false, vec!["locked".to_string()], false));
+    for (path, bad, reasons, added) in locked.chain(flagged).chain(added) {
         let p = PathBuf::from(&path);
         if !p.is_file() || out.iter().any(|x| same(Path::new(&x.path), &p)) {
             continue;
         }
         let q = perms.get(&key(&p)).cloned().unwrap_or_default();
         out.push(Program {
-            name: safe(&p.file_name().unwrap_or_default().to_string_lossy()),
+            name: safe(p.file_name().unwrap_or_default().to_string_lossy().trim_end_matches(crate::system::LOCK)),
+            locked: path.ends_with(crate::system::LOCK),
             path,
             net: q.net,
             write: q.write,
             strict: q.strict,
-            screen: q.screen.unwrap_or(!reasons.is_empty()),
+            screen: q.screen.unwrap_or(!reasons.is_empty() && reasons[0] != "locked"),
             bad,
             reasons,
             added,
@@ -250,7 +253,8 @@ pub fn set_perm(app: AppHandle, path: String, net: bool, write: bool, strict: bo
 /// Every launch passes through here: only programs, and never one Defender calls malicious.
 fn check(path: &str) -> Res<PathBuf> {
     let p = canon(Path::new(path))?;
-    if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+    let l = p.to_string_lossy().to_lowercase();
+    if !l.ends_with(".exe") && !l.ends_with(&format!(".exe{}", crate::system::LOCK)) {
         return Err("only programs (.exe) can run isolated".into());
     }
     if hisn::scan::scan(&p)?.findings.iter().any(|f| f.verdict == Verdict::Malicious) {
