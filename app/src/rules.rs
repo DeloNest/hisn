@@ -4,7 +4,7 @@
 //! known publisher are not judged. Scores are a warning, not a verdict: they lock and flag,
 //! they never delete.
 use goblin::pe::PE;
-use std::{fs, io::Read, os::windows::fs::MetadataExt, path::Path};
+use std::{fs, io::Read, path::Path};
 
 /// From here a program is flagged for review.
 /// One habit alone is common in legitimate software (browsers inject into their own sandbox,
@@ -158,6 +158,7 @@ pub fn judge(p: &Path) -> Option<Verdict> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::fs::MetadataExt;
     #[test]
     fn strings_add_up() {
         let (mut s, mut r) = (0, vec![]);
