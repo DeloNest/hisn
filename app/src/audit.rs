@@ -335,7 +335,7 @@ mod tests {
         let ok = Startup { source: "run_user", name: "y".into(), command: r"C:\Windows\explorer.exe".into(), exe: Some(PathBuf::from(r"C:\Windows\explorer.exe")) };
         assert!(judge(&ok).is_empty());
     }
-    /// Prints what this PC has; run by hand: cargo test -p hisnhush-app live_audit -- --ignored --nocapture
+    /// Prints what this PC has; run by hand: cargo test -p hisn-app live_audit -- --ignored --nocapture
     #[test]
     #[ignore]
     fn live_audit() {

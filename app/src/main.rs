@@ -2,6 +2,7 @@
 mod engine;
 mod protect;
 mod system;
+mod update;
 mod audit;
 mod sigdb;
 mod rules;
@@ -49,6 +50,8 @@ pub struct Settings {
     pub auto_quarantine: bool,
     /// Lock new unsigned programs downloaded from the internet so they only run isolated.
     pub auto_isolate: bool,
+    /// Install updates by themselves when the window is closed, nobody is playing and nothing runs isolated.
+    pub auto_update: bool,
     /// The first-run scan was done (or skipped).
     pub setup: bool,
     /// Programs the user chose to ease while playing, beyond the categories (lower-case exe names).
@@ -56,7 +59,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), clean_auto: false, watch: true, auto_quarantine: true, auto_isolate: true, setup: false, extra: vec![] }
+        Self { auto: true, power: true, battery: false, throttle: true, cats: vec!["browsers".into(), "sync".into(), "updaters".into()], suggest: true, notify: true, background: true, theme: "system".into(), clean_auto: false, watch: true, auto_quarantine: true, auto_isolate: true, auto_update: true, setup: false, extra: vec![] }
     }
 }
 
@@ -175,6 +178,7 @@ struct Snapshot {
     #[serde(flatten)]
     protect: protect::View,
     system: system::View,
+    update: Option<update::View>,
 }
 
 #[tauri::command(async)]
@@ -207,6 +211,7 @@ fn snapshot(app: AppHandle) -> Res<Snapshot> {
         perf: if st.j.active { e.perf.lock().unwrap().view.clone() } else { None },
         protect: protect::view(&app)?,
         system: system::view(),
+        update: update::view(&app),
     };
     Ok(snap)
 }
@@ -621,16 +626,18 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])))
         .manage(engine::Engine::default())
         .manage(TrayItem(Mutex::new(None)))
         .manage(protect::Core::default())
+        .manage(update::Updates::default())
         .manage(ArtCache(Mutex::new(Default::default())))
         .invoke_handler(tauri::generate_handler![
             snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
             protect::defender, protect::defender_update, protect::allowed_threats, protect::reveal, protect::open_security,
-            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated, system::sys_disable_startup, system::sys_unlock, sigdb::sigdb_update
+            protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated, system::sys_disable_startup, system::sys_unlock, sigdb::sigdb_update, update::update_check, update::update_install
         ])
         .setup(|app| {
             let h = app.handle().clone();
@@ -671,6 +678,7 @@ fn main() {
             engine::run(h.clone());
             protect::rewatch(&h);
             system::register_menu();
+            update::start(h.clone());
             let args: Vec<String> = std::env::args().collect();
             system::isolate_arg(&h, &args);
             if !args.iter().any(|a| a == "--background" || a == "--isolate") {
