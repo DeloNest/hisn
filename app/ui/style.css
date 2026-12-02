@@ -194,3 +194,6 @@ dialog footer { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding
 
 .chipbtn { all: unset; margin-inline-start: 6px; padding: 0 6px; border-radius: 4px; color: var(--acc); font-size: 12px; cursor: default; }
 .chipbtn:hover { background: var(--sub-h); }
+
+.tags { gap: 6px; flex-wrap: wrap; row-gap: 4px; }
+.finding .grow { min-width: 0; }

@@ -34,30 +34,31 @@ fn entropy(b: &[u8]) -> f64 {
 }
 
 /// Commands and paths found inside the file, with their weight. Lower case, ASCII or UTF-16.
+/// Stored back to front, so Hisn's own file never contains these commands and does not flag itself.
 const STRINGS: &[(&str, u32, &str)] = &[
-    ("vssadmin delete shadows", 6, "rules: deletes Windows restore copies (ransomware)"),
-    ("wmic shadowcopy delete", 6, "rules: deletes Windows restore copies (ransomware)"),
-    ("bcdedit /set {default} recoveryenabled no", 6, "rules: disables Windows recovery (ransomware)"),
-    ("wbadmin delete catalog", 6, "rules: deletes backups (ransomware)"),
-    ("\\\\.\\physicaldrive0", 4, "rules: writes to the raw disk"),
-    ("set-mppreference -disable", 5, "rules: turns off Defender"),
-    ("add-mppreference -exclusionpath", 5, "rules: hides itself from Defender"),
-    ("netsh advfirewall set allprofiles state off", 4, "rules: turns off the firewall"),
-    ("\\google\\chrome\\user data\\default\\login data", 3, "rules: reads saved browser passwords"),
-    ("\\local state", 1, ""),
-    ("wallet.dat", 3, "rules: looks for crypto wallets"),
-    ("\\discord\\local storage\\leveldb", 3, "rules: steals Discord sessions"),
-    ("\\telegram desktop\\tdata", 3, "rules: steals Telegram sessions"),
-    ("software\\microsoft\\windows\\currentversion\\run", 1, "rules: adds itself to startup"),
-    ("schtasks /create", 2, "rules: creates scheduled tasks"),
-    ("powershell -w hidden", 3, "rules: runs hidden PowerShell"),
-    ("powershell -enc", 3, "rules: runs hidden PowerShell"),
-    ("-executionpolicy bypass", 2, "rules: runs hidden PowerShell"),
-    ("cmd.exe /c ping 127.0.0.1", 2, "rules: deletes itself after running"),
-    ("/c timeout", 1, ""),
-    ("api.telegram.org/bot", 3, "rules: sends data to a Telegram bot"),
-    ("discord.com/api/webhooks", 3, "rules: sends data to a Discord webhook"),
-    ("pastebin.com/raw", 2, "rules: downloads commands from Pastebin"),
+    ("swodahs eteled nimdassv", 6, "rules: deletes Windows restore copies (ransomware)"),
+    ("eteled ypocwodahs cimw", 6, "rules: deletes Windows restore copies (ransomware)"),
+    ("on delbaneyrevocer }tluafed{ tes/ tidedcb", 6, "rules: disables Windows recovery (ransomware)"),
+    ("golatac eteled nimdabw", 6, "rules: deletes backups (ransomware)"),
+    ("0evirdlacisyhp\\.\\\\", 4, "rules: writes to the raw disk"),
+    ("elbasid- ecnereferppm-tes", 5, "rules: turns off Defender"),
+    ("htapnoisulcxe- ecnereferppm-dda", 5, "rules: hides itself from Defender"),
+    ("ffo etats seliforplla tes llawerifvda hsten", 4, "rules: turns off the firewall"),
+    ("atad nigol\\tluafed\\atad resu\\emorhc\\elgoog\\", 3, "rules: reads saved browser passwords"),
+    ("etats lacol\\", 1, ""),
+    ("tad.tellaw", 3, "rules: looks for crypto wallets"),
+    ("bdlevel\\egarots lacol\\drocsid\\", 3, "rules: steals Discord sessions"),
+    ("atadt\\potksed margelet\\", 3, "rules: steals Telegram sessions"),
+    ("nur\\noisrevtnerruc\\swodniw\\tfosorcim\\erawtfos", 1, "rules: adds itself to startup"),
+    ("etaerc/ sksathcs", 2, "rules: creates scheduled tasks"),
+    ("neddih w- llehsrewop", 3, "rules: runs hidden PowerShell"),
+    ("cne- llehsrewop", 3, "rules: runs hidden PowerShell"),
+    ("ssapyb ycilopnoitucexe-", 2, "rules: runs hidden PowerShell"),
+    ("1.0.0.721 gnip c/ exe.dmc", 2, "rules: deletes itself after running"),
+    ("tuoemit c/", 1, ""),
+    ("tob/gro.margelet.ipa", 3, "rules: sends data to a Telegram bot"),
+    ("skoohbew/ipa/moc.drocsid", 3, "rules: sends data to a Discord webhook"),
+    ("war/moc.nibetsap", 2, "rules: downloads commands from Pastebin"),
 ];
 
 fn find_strings(data: &[u8], score: &mut u32, reasons: &mut Vec<String>) {
@@ -73,8 +74,9 @@ fn find_strings(data: &[u8], score: &mut u32, reasons: &mut Vec<String>) {
         }
     }
     let has = |hay: &[u8], n: &str| memchr::memmem::find(hay, n.as_bytes()).is_some();
-    for (needle, w, why) in STRINGS {
-        if has(&ascii, needle) || has(&wide, needle) {
+    for (rev, w, why) in STRINGS {
+        let needle: String = rev.chars().rev().collect();
+        if has(&ascii, &needle) || has(&wide, &needle) {
             *score += w;
             if !why.is_empty() && !reasons.iter().any(|r| r == why) {
                 reasons.push((*why).into());
