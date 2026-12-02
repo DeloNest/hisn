@@ -1,4 +1,4 @@
-﻿//! Kernel-enforced launch: AppContainer/LPAC token and job, both set at process creation.
+//! Kernel-enforced launch: AppContainer/LPAC token and job, both set at process creation.
 use crate::util::*;
 use serde::{Deserialize, Serialize};
 use std::{ffi::{c_void, OsStr}, fs, mem::{size_of, size_of_val, zeroed}, os::windows::{fs::OpenOptionsExt, process::CommandExt}, path::{Path, PathBuf}, process::Command, ptr::{null, null_mut}};

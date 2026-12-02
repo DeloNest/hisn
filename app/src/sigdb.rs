@@ -1,4 +1,4 @@
-﻿//! Hisn's own list of known malware, so a file can be recognised without Microsoft Defender.
+//! Hisn's own list of known malware, so a file can be recognised without Microsoft Defender.
 //! Fingerprints (MD5) come from VirusShare's public hash lists; nothing about this PC is sent.
 //! They are kept sorted in one binary file and looked up by binary search on disk, so the list
 //! costs disk space, not memory.

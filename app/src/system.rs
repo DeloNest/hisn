@@ -1,4 +1,4 @@
-﻿//! Whole-PC protection: a scan of every drive (first run, and on demand) and automatic
+//! Whole-PC protection: a scan of every drive (first run, and on demand) and automatic
 //! watching of new programs. No folders to pick. Game folders are never touched.
 use crate::{appdir, engine, list, log_at as log, safe, settings};
 use hisn::{quarantine, scan::{self, Verdict, PROXY}, util::*};

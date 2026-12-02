@@ -1,4 +1,4 @@
-﻿//! Where malware hides once it is in: programs that start with Windows, programs running from
+//! Where malware hides once it is in: programs that start with Windows, programs running from
 //! temporary folders, and a tampered hosts file. Defender's quick scan covers known threats;
 //! this looks for the habits of unknown ones. Read only: nothing changes without the user.
 use crate::safe;

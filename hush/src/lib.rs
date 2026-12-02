@@ -1,4 +1,4 @@
-﻿// Windows handles (HKEY, HANDLE) are pointer-typed but never dereferenced here.
+// Windows handles (HKEY, HANDLE) are pointer-typed but never dereferenced here.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 //! Hush core: finds running games and eases everything around them.
 //!

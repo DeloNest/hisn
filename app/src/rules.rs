@@ -1,4 +1,4 @@
-﻿//! Hisn's own judgement of an unknown program, for malware no list has seen yet. It reads the
+//! Hisn's own judgement of an unknown program, for malware no list has seen yet. It reads the
 //! file (never runs it): which Windows functions it imports, how its sections are built, and
 //! the commands written inside it. Each habit of malware adds points; signed programs from a
 //! known publisher are not judged. Scores are a warning, not a verdict: they lock and flag,
