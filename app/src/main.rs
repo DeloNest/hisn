@@ -4,6 +4,7 @@ mod protect;
 mod system;
 mod audit;
 mod sigdb;
+mod rules;
 mod watch;
 
 use hush::{clean, diag, throttle, tweaks, util::*};

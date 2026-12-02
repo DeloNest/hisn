@@ -128,7 +128,38 @@ async function enter(r) {
 }
 const runningBox = (r) => el("div", { class: "card row" }, ic("shield", "ic", true), el("div", { class: "grow" }, el("div", { class: "t1" }, base(r.path)), el("div", { class: "sub" }, (r.private ? "شاشة منفصلة" : "على شاشتك") + " · " + (r.net ? "الإنترنت مسموح" : "بلا إنترنت"))),
   r.private && btn("p", "desk", "انتقال", () => enter(r)), btn("b", "stop", "إيقاف", () => call("stop", { id: r.id })));
-const shortReason = (r) => r === "locked" ? "مقفل: من الإنترنت بلا توقيع"
+const ruleText = {
+  "injects code into other programs": "يحقن كوداً في برامج أخرى",
+  "hollows out another program": "يتنكر داخل برنامج آخر",
+  "records the keyboard": "يسجّل ما تكتبه",
+  "downloads and runs files": "ينزّل ملفات ويشغّلها",
+  "hides from analysis": "يتهرب من الفحص",
+  "encrypts files in bulk": "يشفّر الملفات بالجملة",
+  "hides which functions it uses": "يخفي ما يفعله",
+  "packed with a tool that hides its contents": "مضغوط بأداة تخفي محتواه",
+  "code that rewrites itself": "كود يعدّل نفسه",
+  "encrypted code": "كود مشفّر",
+  "deletes Windows restore copies (ransomware)": "يحذف نسخ الاسترجاع (فدية)",
+  "disables Windows recovery (ransomware)": "يعطّل استرجاع Windows (فدية)",
+  "deletes backups (ransomware)": "يحذف النسخ الاحتياطية (فدية)",
+  "writes to the raw disk": "يكتب على القرص مباشرة",
+  "turns off Defender": "يطفي Defender",
+  "hides itself from Defender": "يستثني نفسه من Defender",
+  "turns off the firewall": "يطفي الجدار الناري",
+  "reads saved browser passwords": "يقرأ كلمات المرور المحفوظة",
+  "looks for crypto wallets": "يبحث عن محافظ العملات",
+  "steals Discord sessions": "يسرق جلسة Discord",
+  "steals Telegram sessions": "يسرق جلسة Telegram",
+  "adds itself to startup": "يضيف نفسه لبدء التشغيل",
+  "creates scheduled tasks": "ينشئ مهام مجدولة",
+  "runs hidden PowerShell": "يشغّل PowerShell مخفي",
+  "deletes itself after running": "يحذف نفسه بعد التشغيل",
+  "sends data to a Telegram bot": "يرسل بيانات لبوت Telegram",
+  "sends data to a Discord webhook": "يرسل بيانات لـ Discord",
+  "downloads commands from Pastebin": "ينزّل أوامر من Pastebin",
+};
+const shortReason = (r) => r.startsWith("rules: ") ? ruleText[r.slice(7)] || r.slice(7)
+  : r === "locked" ? "مقفل: من الإنترنت بلا توقيع"
   : r.startsWith("loads ") ? "يحمّل مكتبة مشبوهة: " + r.slice(6)
   : r.startsWith("startup: hidden") ? "PowerShell مخفي عند الإقلاع"
   : r === "startup: mshta" ? "mshta عند الإقلاع"
@@ -198,6 +229,7 @@ function protectPage() {
     !bad.length && !sus.length && y.last && el("div", { class: "card" }, empty("shield", "لا شيء يحتاج انتباهك", "حصن يفحص كل برنامج جديد يصل لمجلدك الشخصي وأقراصك الأخرى.")),
     el("div", { class: "card only", style: "margin-top:12px" }, exp("watch", "ماذا يراقب حصن؟",
       row(ic("ok", "ic cok", true), "كل برنامج جديد", "في مجلدك الشخصي وأقراصك الأخرى: يُقارن بقاعدة البصمات ويفحصه Defender لحظة وصوله."),
+      row(ic("ok", "ic cok", true), "الفيروسات الجديدة", "محرك قواعد حصن يقرأ البرنامج بدون تشغيله: هل يحقن كوداً، يسجّل الكيبورد، يسرق كلمات المرور، يحذف نسخ الاسترجاع… والخطير يُقفل ويعمل معزولاً."),
       row(ic("ok", "ic cok", true), "حتى بدون Defender", "قاعدة بصمات حصن الخاصة (VirusShare) تتحدّث يومياً، وعلامات الخطر والقفل والعزل تعمل وحدها."),
       row(ic("ok", "ic cok", true), "البرامج الغريبة", "برنامج جديد من الإنترنت بلا توقيع يُقفل ويعمل معزولاً دائماً، حتى من Explorer."),
       row(ic("ok", "ic cok", true), "بدء التشغيل", "أي برنامج يضيف نفسه للتشغيل مع Windows أو كمهمة مجدولة، خلال دقيقة."),
