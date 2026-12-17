@@ -212,6 +212,7 @@ pub fn run(exe: &Path, args: &[String], o: &Opts) -> Res<u32> {
     // Hold the image against replacement until it exits.
     let _pin = fs::OpenOptions::new().read(true).share_mode(1).open(&exe).map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("no parent folder")?;
+    crate::zone::validate_container_dir(dir)?;
     let name = profile_name(&exe);
     let sid = make_profile(&name)?;
     let ss = sid_str(sid.0)?;

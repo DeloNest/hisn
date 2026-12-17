@@ -714,7 +714,25 @@ mod tests {
 /// executables start in their own folder (and may ask for administrator rights themselves).
 pub fn start(l: &Launch) -> Res<()> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let is_exe = l.file.to_lowercase().ends_with(".exe");
+    let low = l.file.to_lowercase();
+    if low.ends_with(".hisn") {
+        return Err("locked program must be launched isolated from Hisn".into());
+    }
+    let is_exe = low.ends_with(".exe");
+    let is_launcher_uri = [
+        "steam://",
+        "com.epicgames.launcher://",
+        "uplay://",
+        "battlenet://",
+        "origin://",
+        "xbox://",
+        "ms-xbl-",
+    ]
+    .iter()
+    .any(|s| low.starts_with(s));
+    if !is_exe && !is_launcher_uri {
+        return Err("unsupported launch target".into());
+    }
     let dir = if is_exe { Path::new(&l.file).parent().map(|p| p.to_string_lossy().to_string()) } else { None };
     if is_exe && !Path::new(&l.file).is_file() && !l.file.eq_ignore_ascii_case("explorer.exe") {
         return Err("game file not found".into());

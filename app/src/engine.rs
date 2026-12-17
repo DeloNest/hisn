@@ -139,6 +139,15 @@ pub fn library(app: &AppHandle, force: bool) {
 
 /// Starts a game and turns game mode on right away.
 pub fn play(app: &AppHandle, name: &str, key: &str, l: &games::Launch) -> Res<()> {
+    if l.file.to_lowercase().ends_with(".exe") {
+        let p = Path::new(&l.file);
+        if crate::sigdb::known(p) {
+            return Err("مرفوض: هذا الملف يطابق بصمة فيروس معروف.".into());
+        }
+        if crate::system::flagged(p) {
+            return Err("هذا الملف مصنّف مشبوهاً. شغّله معزولاً من صفحة البرامج بدلاً من تشغيله مباشرة.".into());
+        }
+    }
     games::start(l)?;
     let e = engine(app);
     let mut st = e.st.lock().unwrap();
@@ -457,7 +466,7 @@ fn suggest(app: &AppHandle, st: &mut St, procs: &[Proc], gl: &GameList) {
     let lname = p.lname();
     let windir = dir_key(Path::new(&std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())));
     let known = gl.custom.iter().chain(&gl.suggested).any(|c| path_key(Path::new(&c.path)) == key) || gl.dismissed.contains(&key) || gl.excluded.iter().any(|x| key == *x || (x.ends_with('\\') && key.starts_with(x.as_str())));
-    if known || key.starts_with(&windir) || guard::protected(&lname) || NOT_GAMES.contains(&lname.as_str()) || pid == std::process::id() {
+    if known || key.starts_with(&windir) || guard::protected(&lname) || NOT_GAMES.contains(&lname.as_str()) || pid == std::process::id() || crate::system::flagged(path) || key.contains("\\appdata\\local\\temp\\") || key.contains("\\downloads\\") {
         return;
     }
     let name = crate::pretty_name(path);
