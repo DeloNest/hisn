@@ -22,7 +22,7 @@ struct Perm {
     sha256: String,
     net: bool,
     write: bool,
-    strict: bool,
+    strict: Option<bool>,
     screen: Option<bool>,
 }
 
@@ -70,6 +70,7 @@ pub fn ar(e: String) -> String {
         ("game launcher or anti-cheat", "هذا مجلد ألعاب أو Anti-cheat. رفضناه حمايةً لحسابك."),
         ("protected location", "هذا مجلد نظام ولا يمكن حمايته."),
         ("zone would contain", "هذا المجلد واسع جداً ويحتوي ملفاتك أو ملفات البرنامج. اختر مجلداً أصغر."),
+        ("broad folder", "هذا البرنامج موجود في مجلد واسع (مثل التنزيلات أو سطح المكتب أو جذر القرص). انقله إلى مجلد فارغ مستقل أولاً لحماية بقية ملفاتك."),
         ("whole drive", "لا يمكن اختيار قرص كامل."),
         ("local drive paths", "مجلدات الشبكة غير مدعومة."),
         ("not inside a protected zone", "الملف ليس داخل مجلد محمي."),
@@ -206,8 +207,8 @@ pub fn programs() -> Res<Vec<Program>> {
             path,
             net: q.net,
             write: q.write,
-            strict: q.strict,
-            screen: q.screen.unwrap_or(!reasons.is_empty() && reasons[0] != "locked"),
+            strict: q.strict.unwrap_or(true),
+            screen: q.screen.unwrap_or(true),
             bad,
             reasons,
             added,
@@ -235,7 +236,11 @@ pub fn prog_remove(path: String) -> Res<()> {
     let _l = lock();
     let mut l = added();
     l.retain(|x| !x.eq_ignore_ascii_case(&path));
-    save_json(&crate::appdir()?.join("programs.json"), &l)
+    save_json(&crate::appdir()?.join("programs.json"), &l)?;
+    if let Ok(exe) = canon(Path::new(&path)) {
+        let _ = container::clean(Some(&container::profile_name(&exe)));
+    }
+    Ok(())
 }
 #[tauri::command(async)]
 pub fn set_perm(app: AppHandle, path: String, net: bool, write: bool, strict: bool, screen: bool) -> Res<()> {
@@ -244,7 +249,7 @@ pub fn set_perm(app: AppHandle, path: String, net: bool, write: bool, strict: bo
     {
         let _l = lock();
         let mut all = perms()?;
-        all.insert(key(&p), Perm { sha256: sha, net, write, strict, screen: Some(screen) });
+        all.insert(key(&p), Perm { sha256: sha, net, write, strict: Some(strict), screen: Some(screen) });
         save_json(&state()?.join("permissions.json"), &all)?;
     }
     log(&app, "info", &format!("تغيّرت الصلاحيات: الإنترنت {}، الكتابة {}", if net { "مسموح" } else { "ممنوع" }, if write { "مسموحة" } else { "ممنوعة" }), &p);
@@ -279,9 +284,9 @@ pub fn launch(app: AppHandle, core: State<Core>, path: String) -> Res<bool> {
         save_json(&state()?.join("permissions.json"), &all)?;
     }
     let q = if changed { Perm::default() } else { saved };
-    // Anything with a warning gets its own screen unless the user chose otherwise.
-    let flagged = crate::system::flagged(&exe);
-    let private = q.screen.unwrap_or(flagged);
+    // Private screen and LPAC are enabled by default for all isolated launches unless the user opts out.
+    let private = q.screen.unwrap_or(true);
+    let strict = q.strict.unwrap_or(true);
     if private {
         if let Some(n) = screen::anti_cheat() {
             return Err(ar(format!("anti-cheat is running: {n}")));
@@ -304,7 +309,7 @@ pub fn launch(app: AppHandle, core: State<Core>, path: String) -> Res<bool> {
             let _ = b.emit("changed", ());
             Ok(())
         });
-        let o = container::Opts { private_desktop: private, on_desktop: Some(on_desktop), net: q.net, write: q.write, lpac: q.strict, cancel: Some(cancel), ..Default::default() };
+        let o = container::Opts { private_desktop: private, on_desktop: Some(on_desktop), net: q.net, write: q.write, lpac: strict, cancel: Some(cancel), ..Default::default() };
         let r = container::run(&exe, &[], &o);
         // Dropping the screen brings the user back; not while holding the list.
         let done = {

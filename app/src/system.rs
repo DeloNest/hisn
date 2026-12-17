@@ -144,12 +144,32 @@ pub fn drives() -> Vec<PathBuf> {
         .collect()
 }
 
-fn skip_dirs(app: &AppHandle) -> Vec<String> {
-    let e = engine::engine(app);
-    let mut d = engine::game_dirs(&e.lib.lock().unwrap(), &list());
+fn trust_entry(p: &Path) -> String {
+    let k = key(p);
+    match sha256(p) {
+        Ok(h) => format!("{k}|{h}"),
+        Err(_) => k,
+    }
+}
+fn is_trusted_path(s: &Store, p: &Path) -> bool {
+    let k = key(p);
+    if p.is_file() {
+        sha256(p).is_ok_and(|h| s.trusted.contains(&format!("{k}|{h}")))
+    } else {
+        s.trusted.contains(&k)
+    }
+}
+fn skip_dirs(_app: &AppHandle) -> Vec<String> {
+    // Only skip Hisn's own state/data folders; never exempt game folders from security scanning.
+    let mut d = vec![];
     for p in [state().ok(), appdir().ok()].into_iter().flatten() {
         d.push(hush::util::dir_key(&p));
     }
+    d
+}
+fn game_skip_dirs(app: &AppHandle) -> Vec<String> {
+    let e = engine::engine(app);
+    let d = engine::game_dirs(&e.lib.lock().unwrap(), &list());
     d
 }
 fn skipped(p: &Path, games: &[String]) -> bool {
@@ -172,7 +192,11 @@ fn interesting(p: &Path) -> bool {
 
 fn upsert(s: &mut Store, i: Item) {
     let k = i.key();
-    if s.trusted.contains(&k) {
+    if i.id.is_empty() {
+        if is_trusted_path(s, Path::new(&i.path)) {
+            return;
+        }
+    } else if s.trusted.contains(&k) {
         return;
     }
     s.items.retain(|x| x.key() != k);
@@ -374,13 +398,15 @@ pub fn sys_scan(app: AppHandle) {
 #[tauri::command(async)]
 pub fn sys_trust(app: AppHandle, path: String) -> Res<()> {
     let k = path.to_lowercase();
+    let p = PathBuf::from(&path);
+    let entry = if p.is_file() { trust_entry(&p) } else { k.clone() };
     edit(|s| {
         s.items.retain(|i| i.key() != k);
-        if !s.trusted.contains(&k) {
-            s.trusted.push(k);
+        if !s.trusted.contains(&entry) {
+            s.trusted.push(entry);
         }
     })?;
-    log(&app, "info", "وثقت به، فلن ننبهك عنه مرة أخرى", Path::new(""));
+    log(&app, "info", "وثقت بهذا الملف (مرتبطاً ببصمته الحالية)، فإن تغيّر سيعاد فحصه", &p);
     Ok(())
 }
 
@@ -448,7 +474,7 @@ pub fn watch_persistence(app: &AppHandle) {
         let known: Vec<String> = load().items.iter().map(|i| i.key()).collect();
         for (p, r) in crate::audit::odd_processes() {
             let k = p.to_string_lossy().to_lowercase();
-            if known.contains(&k) || store.trusted.contains(&k) {
+            if known.contains(&k) || is_trusted_path(&store, &p) {
                 continue;
             }
             if crate::sigdb::known(&p) {
@@ -478,7 +504,7 @@ pub fn watch_roots() -> Vec<PathBuf> {
     r
 }
 pub fn wants(app: &AppHandle, p: &Path) -> bool {
-    interesting(p) && !skipped(p.parent().unwrap_or(p), &skip_dirs(app)) && !load().trusted.contains(&key(p))
+    interesting(p) && !skipped(p.parent().unwrap_or(p), &skip_dirs(app)) && !is_trusted_path(&load(), p)
 }
 /// One new or changed program: Defender plus the warning signs.
 pub const SIG: &str = "بصمة فيروس معروف (VirusShare)";
@@ -523,10 +549,37 @@ pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
     }
     // Nobody vouches for it: a new unsigned program from the internet, or one that looks
     // dangerous, is locked so a double-click starts it inside a container.
-    if settings().auto_isolate && (is_stranger(p) || (risky && !load().trusted.contains(&key(p)))) {
+    if settings().auto_isolate && (is_stranger(p) || (risky && !is_trusted_path(&load(), p))) {
         lock_program(app, p)?;
     }
     Ok(())
+}
+
+/// Fast lock check safe to run even while gaming (no heavy Defender scan).
+pub fn quick_lock_if_stranger(app: &AppHandle, p: &Path) {
+    if settings().auto_isolate && is_stranger(p) {
+        let _ = lock_program(app, p);
+    }
+}
+
+/// Scans common download folders on startup to lock unsigned downloaded programs
+/// that arrived while Hisn was not running.
+pub fn startup_sweep(app: AppHandle) {
+    if !settings().watch || !settings().auto_isolate {
+        return;
+    }
+    std::thread::spawn(move || {
+        for r in watch_roots() {
+            for d in [r.join("Downloads"), r.join("Desktop"), r.join(r"OneDrive\Desktop")] {
+                for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if p.is_file() && is_stranger(&p) {
+                        let _ = lock_program(&app, &p);
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// The suffix that makes Windows hand a program to Hisn instead of running it.
@@ -538,7 +591,7 @@ fn downloaded(p: &Path) -> bool {
 }
 /// An .exe from the internet with no valid signature.
 fn is_stranger(p: &Path) -> bool {
-    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && downloaded(p) && scan::trust(p) != 0 && !load().trusted.contains(&key(p))
+    p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) && downloaded(p) && scan::trust(p) != 0 && !is_trusted_path(&load(), p)
 }
 fn lock_program(app: &AppHandle, p: &Path) -> Res<()> {
     let mut to = p.as_os_str().to_owned();
@@ -565,14 +618,15 @@ pub fn sys_unlock(app: AppHandle, path: String) -> Res<()> {
     if orig.exists() {
         return Err("يوجد ملف بنفس الاسم في المجلد.".into());
     }
+    let hash = sha256(&from).unwrap_or_default();
+    fs::rename(&from, &orig).map_err(|e| e.to_string())?;
+    let entry = if hash.is_empty() { trust_entry(&orig) } else { format!("{}|{hash}", key(&orig)) };
     edit(|s| {
-        let k = key(&orig);
-        if !s.trusted.contains(&k) {
-            s.trusted.push(k);
+        if !s.trusted.contains(&entry) {
+            s.trusted.push(entry);
         }
     })?;
-    fs::rename(&from, &orig).map_err(|e| e.to_string())?;
-    log(&app, "info", "ألغيت القفل: البرنامج يعمل الآن بشكل عادي", &orig);
+    log(&app, "info", "ألغيت القفل: البرنامج يعمل الآن بشكل عادي (مرتبطاً ببصمته الحالية)", &orig);
     Ok(())
 }
 /// Locked programs in the watched folders, for the programs page.
@@ -602,7 +656,7 @@ pub fn sys_restart_isolated(app: AppHandle, path: String) -> Res<()> {
     if !flagged(&p) {
         return Err("هذا الخيار للملفات المشبوهة فقط.".into());
     }
-    let dirs = skip_dirs(&app);
+    let dirs = game_skip_dirs(&app);
     let mut stopped = 0;
     for pr in hush::procs::snapshot().iter().filter(|x| x.path.as_ref().is_some_and(|y| key(y) == key(&p))) {
         match hush::guard::terminate(pr, &p, &dirs) {

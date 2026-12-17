@@ -39,10 +39,10 @@ const PROTECTED: &[&str] = &[
     "razer", "steelseries", "armourycrate", "msiafterburner", "rtss",
     // Windows
     "explorer", "dwm", "csrss", "lsass", "winlogon", "services", "svchost", "smss", "wininit", "system", "registry", "fontdrvhost", "ctfmon",
-    "sihost", "taskhostw", "runtimebroker", "msmpeng", "mssense", "securityhealth", "smartscreen", "msedgewebview2", "searchhost",
+    "sihost", "taskhostw", "runtimebroker", "msmpeng", "mssense", "mpcmdrun", "nissrv", "securityhealth", "smartscreen", "msedgewebview2", "searchhost",
     "startmenuexperiencehost", "shellexperiencehost", "textinputhost", "lockapp", "audiosrv", "conhost", "dllhost", "wudfhost", "spoolsv",
     // ourselves
-    "hush",
+    "hush", "hisn",
 ];
 
 pub fn protected(lname: &str) -> bool {

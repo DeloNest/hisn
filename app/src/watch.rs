@@ -69,12 +69,27 @@ pub fn start(app: AppHandle, roots: &[PathBuf]) -> Res<Watch> {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             first = None;
-            // While a game runs, Defender's per-file scans wait; real-time protection still works.
-            while system::gaming(&app) {
-                std::thread::sleep(Duration::from_secs(10));
+            // While a game runs, still lock unsigned downloaded .exe files immediately;
+            // only defer heavy Defender per-file scans until the game ends.
+            if system::gaming(&app) {
+                for p in &pending {
+                    if p.is_file() && system::wants(&app, p) {
+                        system::quick_lock_if_stranger(&app, p);
+                    }
+                }
+                while system::gaming(&app) {
+                    std::thread::sleep(Duration::from_secs(10));
+                }
             }
-            // An extracted archive can bring thousands: the first 200 programs are scanned.
-            let items: Vec<PathBuf> = pending.drain().filter(|p| p.is_file() && system::wants(&app, p)).take(200).collect();
+            // Process in batches of 200 without dropping the rest of a large archive extraction.
+            let batch: Vec<PathBuf> = pending.iter().take(200).cloned().collect();
+            for p in &batch {
+                pending.remove(p);
+            }
+            if !pending.is_empty() {
+                first = Some(Instant::now());
+            }
+            let items: Vec<PathBuf> = batch.into_iter().filter(|p| p.is_file() && system::wants(&app, p)).collect();
             for p in items {
                 if system::on_file(&app, &p).is_err() {
                     // Often still locked by the program writing it: try once more.

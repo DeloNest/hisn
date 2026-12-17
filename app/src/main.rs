@@ -677,6 +677,7 @@ fn main() {
             engine::library(&h, true);
             engine::run(h.clone());
             protect::rewatch(&h);
+            system::startup_sweep(h.clone());
             system::register_menu();
             update::start(h.clone());
             let args: Vec<String> = std::env::args().collect();
