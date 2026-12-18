@@ -89,7 +89,7 @@ async function go(p) {
 }
 
 /* ---------- protection (from Hisn) ---------- */
-let progs = [], def, defAge = null, allowed = [];
+let progs = [], zones = [], def, defAge = null, allowed = [];
 const base = (p) => p.split("\\").pop();
 const tr = (r) => r.startsWith("Defender:") ? "كشفه Defender: " + r.slice(9).trim()
   : r.includes("double extension") ? "برنامج متنكر كمستند"
@@ -307,7 +307,16 @@ function appsPage() {
   const order = (a, b) => (b.bad - a.bad) || (b.reasons.length > 0) - (a.reasons.length > 0) || a.name.localeCompare(b.name);
   return [
     el("div", { class: "hero" }, el("div", { class: "disc" }, ic("app", "", true)), el("div", { class: "grow" }, el("h1", {}, "البرامج المعزولة"), el("div", { class: "sub big" }, "تعمل داخل حاوية: لا ترى ملفاتك ولا الإنترنت إلا بإذنك.")),
-      btn("p", "add", "إضافة برنامج", () => call("prog_add"))),
+      el("div", { class: "row tight" },
+        btn("b", "add", "عزل مجلد", async () => { if (await call("zone_add")) toast("تم عزل المجلد وقفل برامجه"); }),
+        btn("p", "add", "إضافة برنامج", () => call("prog_add")))),
+    zones.length > 0 && [
+      el("div", { class: "sec" }, "المجلدات المعزولة"),
+      group(...zones.map((z) => row("shield", base(z) || z, z,
+        el("div", { class: "row tight" },
+          btn("b", null, "فتح", () => call("reveal", { path: z })),
+          btn("b", null, "إزالة العزل", async () => { if (await ask("إزالة العزل عن المجلد؟", "سيُفك قفل البرامج داخل:\n" + z, "إزالة العزل")) await call("zone_remove", { path: z }, "أُزيل العزل عن المجلد"); }))))),
+    ],
     S.running.length > 0 && el("div", { class: "sub", style: "margin-bottom:8px" }, `${S.running.length} يعمل الآن معزولاً`),
     progs.length === 0 ? el("div", { class: "card" }, empty("app", "لا توجد برامج بعد", "البرامج المشبوهة تظهر هنا تلقائياً، وتقدر تضيف أي برنامج لا تثق به.\nأو اضغط عليه بالزر الأيمن في Explorer واختر «تشغيل معزول في حصن»."))
     : [avail.length > 2 && el("div", { class: "tabs" }, ...avail.map(([k, [t, f]]) => el("button", { class: "tab", "aria-selected": String(k === ptab), onclick: () => { ptab = k; refresh(); } }, t, el("span", { class: "count" }, String(progs.filter(f).length))))),
@@ -684,7 +693,7 @@ async function refresh(full) {
     if (page === "tune") loads.push(invoke("tweaks_list").then((x) => (tw = x)));
     if (page === "tune" && (full || !cleanInfo)) loads.push(invoke("clean_status").then((x) => (cleanInfo = x)));
     if (page === "act") loads.push(invoke("events").then((x) => (evs = x)));
-    if (page === "apps") loads.push(invoke("programs").then((x) => (progs = x)));
+    if (page === "apps") loads.push(invoke("programs").then((x) => (progs = x)), invoke("zones").then((x) => (zones = x)));
     if (page === "set" && !cats.length) loads.push(invoke("categories").then((x) => (cats = x)));
     await Promise.all(loads);
     if (n !== seq) return;

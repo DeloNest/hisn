@@ -496,12 +496,20 @@ pub fn watch_persistence(app: &AppHandle) {
 }
 
 // ---------- watching ----------
-/// The user's own folders and every other drive: where downloads, projects and extracted files land.
+/// The user's own folders, every other drive, and any registered isolated folders.
 pub fn watch_roots() -> Vec<PathBuf> {
     let sys = std::env::var("SystemDrive").unwrap_or("C:".into()).to_lowercase();
     let mut r: Vec<PathBuf> = std::env::var_os("USERPROFILE").map(PathBuf::from).into_iter().collect();
     r.extend(drives().into_iter().filter(|d| !d.to_string_lossy().to_lowercase().starts_with(&sys)));
+    for z in hisn::zone::list().unwrap_or_default() {
+        if z.is_dir() && !r.iter().any(|existing| is_within(&z, existing)) {
+            r.push(z);
+        }
+    }
     r
+}
+pub fn in_zone(p: &Path) -> bool {
+    hisn::zone::list().unwrap_or_default().iter().any(|z| is_within(p, z))
 }
 pub fn wants(app: &AppHandle, p: &Path) -> bool {
     interesting(p) && !skipped(p.parent().unwrap_or(p), &skip_dirs(app)) && !is_trusted_path(&load(), p)
@@ -547,6 +555,12 @@ pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
             log(app, "warn", if risky { "برنامج خطير على الأرجح: تصرفاته تشبه الفيروسات" } else { "برنامج فيه تصرفات مشبوهة" }, p);
         }
     }
+    // Any .exe inside a user-registered isolated folder is always locked,
+    // regardless of signature or MOTW.
+    if program && in_zone(p) {
+        lock_program(app, p)?;
+        return Ok(());
+    }
     // Nobody vouches for it: a new unsigned program from the internet, or one that looks
     // dangerous, is locked so a double-click starts it inside a container.
     if settings().auto_isolate && (is_stranger(p) || (risky && !is_trusted_path(&load(), p))) {
@@ -557,9 +571,63 @@ pub fn on_file(app: &AppHandle, p: &Path) -> Res<()> {
 
 /// Fast lock check safe to run even while gaming (no heavy Defender scan).
 pub fn quick_lock_if_stranger(app: &AppHandle, p: &Path) {
-    if settings().auto_isolate && is_stranger(p) {
+    let is_exe = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+    if (is_exe && in_zone(p)) || (settings().auto_isolate && is_stranger(p)) {
         let _ = lock_program(app, p);
     }
+}
+
+/// Locks every .exe inside a newly registered isolated folder so double-clicking runs it in a container.
+pub fn lock_zone_exes(app: &AppHandle, dir: &Path) -> usize {
+    let mut count = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(m) = fs::symlink_metadata(&p) else { continue };
+            if is_reparse(&m) {
+                continue;
+            }
+            if m.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")) {
+                if lock_program(app, &p).is_ok() {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
+/// Restores .exe.hisn files back to .exe when a folder is removed from isolated zones.
+pub fn unlock_zone_exes(dir: &Path) -> usize {
+    let mut count = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(m) = fs::symlink_metadata(&p) else { continue };
+            if is_reparse(&m) {
+                continue;
+            }
+            if m.is_dir() {
+                stack.push(p);
+            } else {
+                let s = p.to_string_lossy().to_string();
+                if s.to_lowercase().ends_with(&format!(".exe{LOCK}")) {
+                    let orig = PathBuf::from(&s[..s.len() - LOCK.len()]);
+                    if !orig.exists() && fs::rename(&p, &orig).is_ok() {
+                        count += 1;
+                    }
+                }
+            }
+        }
+    }
+    let _ = edit(|s| s.locked.retain(|x| PathBuf::from(x).exists()));
+    count
 }
 
 /// Scans common download folders on startup to lock unsigned downloaded programs
