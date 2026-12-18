@@ -1,6 +1,6 @@
 {
   "productName": "Hisn",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "identifier": "local.hisn.app",
   "build": {
     "frontendDist": "ui"

@@ -243,6 +243,32 @@ pub fn prog_remove(path: String) -> Res<()> {
     Ok(())
 }
 #[tauri::command(async)]
+pub fn zones() -> Res<Vec<String>> {
+    Ok(hisn::zone::list()?.into_iter().map(|p| p.to_string_lossy().to_string()).collect())
+}
+#[tauri::command(async)]
+pub fn zone_add(app: AppHandle) -> Res<bool> {
+    let Some(p) = app.dialog().file().blocking_pick_folder() else { return Ok(false) };
+    let p = p.into_path().map_err(|e| e.to_string())?;
+    hisn::zone::validate_container_dir(&p).map_err(ar)?;
+    let z = hisn::zone::add(&p).map_err(ar)?;
+    let n = crate::system::lock_zone_exes(&app, &z);
+    rewatch(&app);
+    log(&app, "info", &format!("تم عزل المجلد وقفل {n} برنامج بداخله"), &z);
+    let _ = app.emit("changed", ());
+    Ok(true)
+}
+#[tauri::command(async)]
+pub fn zone_remove(app: AppHandle, path: String) -> Res<()> {
+    let p = PathBuf::from(&path);
+    hisn::zone::remove(&p).map_err(ar)?;
+    let n = crate::system::unlock_zone_exes(&p);
+    rewatch(&app);
+    log(&app, "info", &format!("أُزيل العزل عن المجلد وفُك قفل {n} برنامج"), &p);
+    let _ = app.emit("changed", ());
+    Ok(())
+}
+#[tauri::command(async)]
 pub fn set_perm(app: AppHandle, path: String, net: bool, write: bool, strict: bool, screen: bool) -> Res<()> {
     let p = canon(Path::new(&path)).map_err(ar)?;
     let sha = sha256(&p)?;
