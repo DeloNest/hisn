@@ -50,12 +50,23 @@ pub struct Launched {
 }
 
 #[derive(Default)]
+pub struct SessionTrack {
+    pub max_gpu_temp_c: Option<u32>,
+    pub max_cpu_temp_c: Option<f64>,
+    pub thermal_events: u32,
+}
+
+#[derive(Default)]
 pub struct Engine {
     pub st: Mutex<St>,
     pub lib: Mutex<Library>,
     lib_at: Mutex<Option<Instant>>,
     pub scanning: std::sync::atomic::AtomicBool,
     pub perf: Mutex<Perf>,
+    pub bench: Mutex<Option<hush::bench::PresentMonCollector>>,
+    pub watchdog: std::sync::atomic::AtomicBool,
+    pub thermal: Mutex<hush::watchdog::ThermalMonitor>,
+    pub track: Mutex<SessionTrack>,
 }
 
 /// Live measurements during a game, and totals for the summary at the end.
@@ -233,20 +244,23 @@ fn ease(st: &mut St, procs: &[Proc], s: &Settings, dirs: &[String]) -> usize {
 
 /// Puts back everything in a journal. Returns how many apps were restored.
 fn undo(j: &Journal) -> usize {
-    let procs = procs::snapshot();
-    let mut n = 0;
-    for e in j.throttled.iter().rev() {
-        if let Some(p) = procs.iter().find(|p| p.pid == e.pid && p.name == e.name) {
-            if let Ok(h) = guard::open(p, Intent::Restore { created: e.created }, &|_| false, &[]) {
-                throttle::revert(&h, e);
-                n += 1;
-            }
-        }
+    hush::watchdog::restore_journal(j)
+}
+
+/// Spawns the standalone crash-recovery watchdog once per process lifetime.
+fn ensure_watchdog(app: &AppHandle) {
+    use std::os::windows::process::CommandExt;
+    use std::sync::atomic::Ordering;
+    let e = engine(app);
+    if e.watchdog.swap(true, Ordering::SeqCst) {
+        return;
     }
-    if let Some(pw) = &j.power {
-        let _ = power::restore(pw);
+    if let Ok(me) = std::env::current_exe() {
+        let _ = std::process::Command::new(me)
+            .args(["--boost-watchdog", &std::process::id().to_string()])
+            .creation_flags(0x0800_0000)
+            .spawn();
     }
-    n
 }
 
 fn label(st: &St) -> String {
@@ -271,10 +285,17 @@ fn start(app: &AppHandle, st: &mut St, procs: &[Proc], s: &Settings, dirs: &[Str
         st.j = Journal::default();
         return;
     }
+    ensure_watchdog(app);
+    let profile = st.games.first().map(|g| hush::profiles::get(Path::new(&g.exe))).unwrap_or_default();
     let (ac, _) = power::ac();
     let mut powered = false;
-    if s.power && (ac || s.battery) {
-        match power::boost() {
+    if s.power && (ac || s.battery) && profile.power != hush::profiles::PowerTarget::None {
+        let res = match profile.power {
+            hush::profiles::PowerTarget::HighPerformance => power::boost_high_performance(),
+            hush::profiles::PowerTarget::OverlayBest => power::boost(),
+            hush::profiles::PowerTarget::None => Ok(None),
+        };
+        match res {
             Ok(Some(saved)) => {
                 st.j.power = Some(saved);
                 let _ = journal::save(&st.j);
@@ -284,7 +305,76 @@ fn start(app: &AppHandle, st: &mut St, procs: &[Proc], s: &Settings, dirs: &[Str
             Err(e) => log(app, "warn", &format!("لم نغيّر وضع الطاقة: {e}")),
         }
     }
-    let n = ease(st, procs, s, dirs);
+    let n = if profile.throttle_bg { ease(st, procs, s, dirs) } else { 0 };
+    // Raise game CPU priority ONLY for non-anti-cheat offline games when configured in profile.
+    if !profile.monitor_only && profile.priority != hush::profiles::GamePriority::Default {
+        // Apply GPU profile (Afterburner slot or factory-bounded NVML preset) when configured.
+    if !profile.monitor_only && (profile.gpu_profile.is_some() || profile.gpu_mode != hush::gpu::GpuMode::Stock) {
+        match hush::gpu::apply(profile.gpu_mode, profile.gpu_profile, profile.afterburner_restore_slot, procs) {
+            Ok(Some(saved_gpu)) => {
+                st.j.gpu = Some(saved_gpu);
+                let _ = journal::save(&st.j);
+                log(app, "info", "طُبّق بروفايل كرت الشاشة لهذه الجلسة (سيُرجع تلقائياً بعد اللعب)");
+            }
+            Ok(None) => {}
+            Err(e) => log(app, "warn", &format!("لم يُطبّق بروفايل كرت الشاشة: {e}")),
+        }
+    }
+    // Apply FanControl profile if configured for this game.
+    if let Some(cfg) = profile.fan_profile.as_deref() {
+        if let Some(exe) = hush::fans::find_fancontrol() {
+            if hush::fans::apply_fancontrol(&exe, cfg).is_ok() {
+                st.j.fan = Some(hush::fans::SavedFan {
+                    fancontrol_restore_config: Some("default.json".into()),
+                });
+                let _ = journal::save(&st.j);
+                log(app, "info", &format!("طُبّق بروفايل المراوح ({cfg}) لهذه الجلسة"));
+            }
+        }
+    }
+    for g in &st.games {
+            let gp = Path::new(&g.exe);
+            if let Some(pr) = procs.iter().find(|p| p.pid == g.pid) {
+                if let Ok(h) = guard::open_game_priority(pr, gp) {
+                    if let Ok(created) = guard::created(&h) {
+                        if let Ok(orig) = guard::apply_game_priority(&h, profile.priority) {
+                            st.j.game_priorities.push(journal::GamePriorityEntry {
+                                pid: pr.pid,
+                                name: pr.name.clone(),
+                                created,
+                                orig_prior: orig,
+                            });
+                            let _ = journal::save(&st.j);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Apply GPU profile (Afterburner slot or factory-bounded NVML preset) when configured.
+    if !profile.monitor_only && (profile.gpu_profile.is_some() || profile.gpu_mode != hush::gpu::GpuMode::Stock) {
+        match hush::gpu::apply(profile.gpu_mode, profile.gpu_profile, profile.afterburner_restore_slot, procs) {
+            Ok(Some(saved_gpu)) => {
+                st.j.gpu = Some(saved_gpu);
+                let _ = journal::save(&st.j);
+                log(app, "info", "طُبّق بروفايل كرت الشاشة لهذه الجلسة (سيُرجع تلقائياً بعد اللعب)");
+            }
+            Ok(None) => {}
+            Err(e) => log(app, "warn", &format!("لم يُطبّق بروفايل كرت الشاشة: {e}")),
+        }
+    }
+    // Apply FanControl profile if configured for this game.
+    if let Some(cfg) = profile.fan_profile.as_deref() {
+        if let Some(exe) = hush::fans::find_fancontrol() {
+            if hush::fans::apply_fancontrol(&exe, cfg).is_ok() {
+                st.j.fan = Some(hush::fans::SavedFan {
+                    fancontrol_restore_config: Some("default.json".into()),
+                });
+                let _ = journal::save(&st.j);
+                log(app, "info", &format!("طُبّق بروفايل المراوح ({cfg}) لهذه الجلسة"));
+            }
+        }
+    }
     for g in &st.games {
         if let Ok(true) = tweaks::gpu_for(Path::new(&g.exe)) {
             log(app, "info", &format!("اخترنا كرت الشاشة الأقوى لـ {}", g.name));
@@ -302,8 +392,10 @@ fn start(app: &AppHandle, st: &mut St, procs: &[Proc], s: &Settings, dirs: &[Str
 }
 
 fn stop(app: &AppHandle, st: &mut St, why: &str) {
-    let mins = now().saturating_sub(st.j.started) / 60;
+    let dur_s = now().saturating_sub(st.j.started);
+    let mins = dur_s / 60;
     let l = label(st);
+    let primary_exe = st.games.first().map(|g| g.exe.clone());
     let n = undo(&st.j);
     let _ = journal::clear();
     st.j = Journal::default();
@@ -313,6 +405,27 @@ fn stop(app: &AppHandle, st: &mut St, why: &str) {
     log(app, "info", &format!("{why}: {l}. المدة {mins} دقيقة، وأعدنا {n} عملية ووضع الطاقة كما كانت."));
     if let Some(s) = perf_summary(app) {
         log(app, "info", &s);
+    }
+    // Save post-game session report & log comparison against previous session.
+    let e = engine(app);
+    let tr = std::mem::take(&mut *e.track.lock().unwrap());
+    let bench_stats = e.bench.lock().unwrap().as_ref().and_then(|c| c.snapshot().stats);
+    if let Some(exe) = primary_exe {
+        let mut prof = hush::profiles::get(Path::new(&exe));
+        let prev = prof.last_report.clone();
+        let cur = hush::profiles::SessionReport {
+            timestamp: now(),
+            duration_s: dur_s,
+            avg_fps: bench_stats.as_ref().map(|s| s.avg_fps),
+            low_1_pct_fps: bench_stats.as_ref().map(|s| s.low_1_pct_fps),
+            max_gpu_temp_c: tr.max_gpu_temp_c,
+            max_cpu_temp_c: tr.max_cpu_temp_c,
+            thermal_events: tr.thermal_events,
+        };
+        let summary = hush::advisor::format_post_game(&cur, prev.as_ref());
+        log(app, "info", &format!("تقرير ما بعد اللعب ({l}): {summary}"));
+        prof.last_report = Some(cur);
+        let _ = hush::profiles::save(Path::new(&exe), prof);
     }
 }
 
@@ -342,6 +455,28 @@ pub fn set_manual(app: &AppHandle, on: bool) {
         drop(st);
         changed(app);
     }
+}
+
+/// Immediately stops any active boost session, restores journaled processes & power plan.
+pub fn emergency_revert(app: &AppHandle, why: &str) {
+    let e = engine(app);
+    let mut st = e.st.lock().unwrap();
+    if st.j.active {
+        st.snoozed = st.games.iter().map(|g| g.pid).collect();
+        st.launched = None;
+        stop(app, &mut st, why);
+        st.games.clear();
+    } else {
+        let j = journal::load();
+        if j.active || !j.throttled.is_empty() || j.power.is_some() {
+            let _ = undo(&j);
+            let _ = journal::clear();
+        }
+    }
+    drop(st);
+    e.thermal.lock().unwrap().reset();
+    *e.bench.lock().unwrap() = None;
+    changed(app);
 }
 
 /// Called on quit: never leave Windows boosted.
@@ -500,7 +635,81 @@ pub fn run(app: AppHandle) {
             };
             if !active {
                 sampler = None;
+                let e = engine(&app);
+                *e.bench.lock().unwrap() = None;
+                e.thermal.lock().unwrap().reset();
             } else {
+                // Thermal & sensor-loss fail-safe check (GPU 83° warn / 85° revert, CPU 90° revert).
+                let t = app.state::<crate::SensorsState>().0.lock().unwrap().sample();
+                {
+                    let e = engine(&app);
+                    let mut tr = e.track.lock().unwrap();
+                    if let Some(gt) = t.gpu.temp_c {
+                        tr.max_gpu_temp_c = Some(tr.max_gpu_temp_c.map_or(gt, |m| m.max(gt)));
+                    }
+                    if let Some(ct) = t.cpu.temp_c {
+                        tr.max_cpu_temp_c = Some(tr.max_cpu_temp_c.map_or(ct, |m| m.max(ct)));
+                    }
+                }
+                let action = engine(&app).thermal.lock().unwrap().check(&t);
+                match action {
+                    hush::watchdog::ThermalAction::Ok => {}
+                    hush::watchdog::ThermalAction::WarnGpuHot(gt) => {
+                        engine(&app).track.lock().unwrap().thermal_events += 1;
+                        let msg = format!("تحذير حرارة: كرت الشاشة وصل {gt}°C (الرجوع التلقائي عند 85°C)");
+                        log(&app, "warn", &msg);
+                        notify(&app, "تحذير حرارة كرت الشاشة", &msg);
+                    }
+                    hush::watchdog::ThermalAction::RevertGpuOverheat(gt) => {
+                        let msg = format!("حماية حرارية: كرت الشاشة وصل {gt}°C، أُرجع كل شيء للوضع الأصلي");
+                        emergency_revert(&app, &msg);
+                        notify(&app, "حماية حرارية مفعّلة", &msg);
+                        std::thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                    hush::watchdog::ThermalAction::RevertCpuOverheat(ct) => {
+                        let msg = format!("حماية حرارية: المعالج وصل {:.0}°C، أُرجع كل شيء للوضع الأصلي", ct);
+                        emergency_revert(&app, &msg);
+                        notify(&app, "حماية حرارية مفعّلة", &msg);
+                        std::thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                    hush::watchdog::ThermalAction::RevertSensorLost(which) => {
+                        let msg = format!("توقفت قراءة حساس الحرارة ({which}): أُرجع كل شيء للوضع الأصلي احتياطاً");
+                        emergency_revert(&app, &msg);
+                        notify(&app, "فشل قراءة الحساس", &msg);
+                        std::thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                }
+                // Driver-crash detection: if GPU tuning is active and NVML reports GPU lost / reset,
+                // cancel the game's GPU profile immediately and revert everything.
+                let gpu_tuned = engine(&app).st.lock().unwrap().j.gpu.is_some();
+                if gpu_tuned {
+                    if let hush::gpu::GpuHealth::DriverCrash(why) = hush::gpu::health_check() {
+                        let primary_exe = engine(&app).st.lock().unwrap().games.first().map(|g| g.exe.clone());
+                        if let Some(exe) = primary_exe {
+                            let mut p = hush::profiles::get(Path::new(&exe));
+                            p.gpu_profile = None;
+                            p.gpu_mode = hush::gpu::GpuMode::Stock;
+                            let _ = hush::profiles::save(Path::new(&exe), p);
+                        }
+                        let msg = format!("انهيار تعريف كرت الشاشة ({why}): أُلغي بروفايل الكرت وأُرجع كل شيء للوضع الأصلي");
+                        emergency_revert(&app, &msg);
+                        notify(&app, "أُلغي بروفايل كرت الشاشة تلقائياً", &msg);
+                        std::thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                }
+                // Keep PresentMon attached to the primary game PID if PresentMon is installed.
+                if let Some(&pid) = pids.first() {
+                    let e = engine(&app);
+                    let mut b = e.bench.lock().unwrap();
+                    let need_new = b.as_ref().is_none_or(|c| c.pid() != pid);
+                    if need_new {
+                        *b = hush::bench::PresentMonCollector::start(pid).ok();
+                    }
+                }
                 if sampler.is_none() {
                     sampler = Sampler::new();
                 }

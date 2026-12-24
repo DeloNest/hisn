@@ -89,7 +89,7 @@ async function go(p) {
 }
 
 /* ---------- protection (from Hisn) ---------- */
-let progs = [], zones = [], def, defAge = null, allowed = [];
+let progs = [], zones = [], tele = null, advice = [], def, defAge = null, allowed = [];
 const base = (p) => p.split("\\").pop();
 const tr = (r) => r.startsWith("Defender:") ? "كشفه Defender: " + r.slice(9).trim()
   : r.includes("double extension") ? "برنامج متنكر كمستند"
@@ -434,12 +434,60 @@ function checks() {
 }
 const lvl = (k) => k === "warn" ? "cwarn" : k === "ok" ? "cok" : "cdim";
 const checkRow = ([k, g, t, d, a]) => row(ic(g, "ic " + lvl(k), k !== "info"), t, d, k === "warn" && !a && badge("warn", "تنبيه"), a && btn(k === "warn" ? "p" : "b", null, a[0], a[1]));
+function telemetryCard() {
+  if (!tele) return null;
+  const hw = tele.hardware, s = tele.sensors, b = tele.bench;
+  const cpuParts = [`${Math.round(s.cpu.usage_pct)}% (أعلى نواة ${Math.round(s.cpu.core_max_pct)}%)`];
+  if (s.cpu.clock_mhz) cpuParts.push(`${s.cpu.clock_mhz} MHz`);
+  if (s.cpu.temp_c != null) cpuParts.push(`${Math.round(s.cpu.temp_c)}°C`);
+  if (s.cpu.power_w != null) cpuParts.push(`${s.cpu.power_w.toFixed(0)}W`);
+
+  const gpuParts = [];
+  if (s.gpu.usage_pct != null) gpuParts.push(`${s.gpu.usage_pct}%`);
+  if (s.gpu.temp_c != null) gpuParts.push(`${s.gpu.temp_c}°C`);
+  if (s.gpu.power_w != null) gpuParts.push(`${s.gpu.power_w.toFixed(0)}W`);
+  if (s.gpu.core_clock_mhz != null) gpuParts.push(`${s.gpu.core_clock_mhz} MHz`);
+  if (s.gpu.vram_used_mb != null && s.gpu.vram_total_mb != null) gpuParts.push(`VRAM ${(s.gpu.vram_used_mb / 1024).toFixed(1)}/${(s.gpu.vram_total_mb / 1024).toFixed(1)} GB`);
+  if (s.gpu.fan_pct != null) gpuParts.push(`المروحة ${s.gpu.fan_pct}%`);
+
+  const rows = [
+    row("gauge", hw.cpu_name || "المعالج", cpuParts.join(" · ")),
+    row("gpu", s.gpu.name || hw.gpu_name || "كرت الشاشة", gpuParts.length ? gpuParts.join(" · ") : (s.gpu.vram_total_mb ? `VRAM ${(s.gpu.vram_total_mb / 1024).toFixed(0)} GB` : "قراءة غير مدعومة على هذا الكرت")),
+    row("storage", "الذاكرة والقرص", `RAM ${(s.ram.used_mb / 1024).toFixed(1)}/${(s.ram.total_mb / 1024).toFixed(0)} GB (${s.ram.load_pct}%) · القرص ${Math.round(s.disk.busy_pct)}% (${s.disk.throughput_mb_s.toFixed(1)} MB/s)`),
+  ];
+  if (s.fans.length > 0) {
+    rows.push(row("speed", "المراوح", s.fans.map((f) => `${f.name}: ${f.value} ${f.unit}`).join(" · ")));
+  }
+  if (b && b.stats) {
+    const st = b.stats;
+    rows.push(row("game", `قياس الإطارات (PresentMon)`, `المتوسط ${st.avg_fps.toFixed(0)} FPS · 1% Low: ${st.low_1_pct_fps.toFixed(0)} FPS · زمن الإطار ${st.avg_frametime_ms.toFixed(1)} ms`));
+  } else if (b && b.state === "needs_admin") {
+    rows.push(row("info", "قياس الإطارات (PresentMon)", "يتطلب PresentMon صلاحية سجل الأداء (Performance Log Users) أو مدير للقياس."));
+  }
+  if (tele.conflicts.length > 0) {
+    rows.push(row(ic("warn", "ic cwarn", true), "أدوات ضبط تعمل حالياً", tele.conflicts.map((c) => c.name).join("، ") + " — سيتم التنبيه قبل أي تحكم بالعتاد لمنع التعارض."));
+  }
+  const board = [hw.board_vendor, hw.board_product].filter(Boolean).join(" ");
+  return [
+    el("div", { class: "row tight", style: "justify-content:space-between; margin:16px 0 8px" },
+      el("h2", { style: "margin:0" }, "مراقبة العتاد والأداء الحية"),
+      btn("b", "sync", "أرجع كل شيء", async () => {
+        if (await ask("إرجاع كل شيء؟", "سيُوقف وضع اللعب وتُعاد أولوية العمليات وخطة الطاقة والتحسينات الدائمة إلى وضعها الأصلي.", "أرجع كل شيء")) {
+          await call("revert_all", {}, "تم إرجاع كل الإعدادات إلى وضعها الأصلي");
+        }
+      })),
+    el("div", { class: "card group", id: "tele-card" }, ...rows, board && el("div", { class: "sub", style: "padding:8px 16px" }, `اللوحة الأم: ${board}`)),
+  ];
+}
 function home() {
   const warns = checks().filter((c) => c[0] === "warn");
   const [pk, , pt, ps] = protectState();
   return [S.update && updateCard(), pk === "bad" && el("div", { class: "card" }, row(ic("shieldbad", "ic cbad", true), pt, ps, btn("p", null, "عرض", () => go("protect")))), hero(), ...suggestions(),
     !S.autostart && el("div", { class: "card" }, row("power", "شغّل التطبيق مع Windows", "حتى يكتشف ألعابك دون أن تفتحه. يعمل بهدوء وبلا صلاحيات مسؤول.", btn("p", null, "تفعيل", () => call("save_settings", { value: S.settings, autostart: true }, "سيبدأ مع Windows")))),
     ...(S.active ? live() : plan()),
+    ...(telemetryCard() || []),
+    advice.length > 0 && el("div", { class: "card only", style: "margin-top:12px" }, exp("advisor", "مستشار إعدادات اللعبة (اقتراحات بدون تعديل ملفاتك)",
+      ...advice.map((a) => row(ic("gpu", "ic cacc", true), a.title, a.detail, badge("ok", a.impact))))),
     warns.length > 0 && el("h2", {}, "يستحق النظر"), ...warns.slice(0, 3).map((c) => el("div", { class: "card group" }, checkRow(c))),
     warns.length > 3 && el("div", { class: "foot" }, btn("b", null, "كل الملاحظات", () => go("tune"))),
     el("div", { class: "card only" }, exp("safe", "كيف يحمي حصن حسابك من Anti-cheat؟",
@@ -693,6 +741,7 @@ async function refresh(full) {
     if (page === "tune") loads.push(invoke("tweaks_list").then((x) => (tw = x)));
     if (page === "tune" && (full || !cleanInfo)) loads.push(invoke("clean_status").then((x) => (cleanInfo = x)));
     if (page === "act") loads.push(invoke("events").then((x) => (evs = x)));
+    if (page === "home") loads.push(invoke("live_telemetry").then((x) => (tele = x)).catch(() => {}), invoke("settings_advice").then((x) => (advice = x)).catch(() => {}));
     if (page === "apps") loads.push(invoke("programs").then((x) => (progs = x)), invoke("zones").then((x) => (zones = x)));
     if (page === "set" && !cats.length) loads.push(invoke("categories").then((x) => (cats = x)));
     await Promise.all(loads);
@@ -715,6 +764,7 @@ window.addEventListener("focus", () => { document.body.classList.remove("inactiv
 theme();
 let pending = null;
 window.__TAURI__.event.listen("changed", () => { if (!pending) pending = setTimeout(() => { pending = null; refresh(false); }, 400); });
+setInterval(() => { if (S && page === "home" && !document.hidden && !document.querySelector("dialog[open]")) invoke("live_telemetry").then((x) => { tele = x; if (page === "home") render(); }).catch(() => {}); }, 2500);
 setInterval(() => { if (S && S.active && page === "home" && !document.querySelector("dialog[open]")) refresh(false); }, 30000);
 go(section === "protect" ? "protect" : "home");
 checkDefender();

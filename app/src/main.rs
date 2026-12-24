@@ -353,6 +353,49 @@ fn prog_icon(app: AppHandle, path: String) -> Option<String> {
     v
 }
 struct ArtCache(Mutex<std::collections::HashMap<String, Option<String>>>);
+pub struct SensorsState(pub Mutex<hush::sensors::SensorHub>);
+
+#[derive(Serialize)]
+struct LiveTelemetry {
+    hardware: hush::hardware::HardwareInfo,
+    sensors: hush::sensors::Telemetry,
+    bench: hush::bench::BenchStatus,
+    conflicts: Vec<hush::hardware::ConflictTool>,
+    anti_cheat_games: Vec<String>,
+}
+
+#[tauri::command(async)]
+fn live_telemetry(app: AppHandle, hub: tauri::State<'_, SensorsState>) -> LiveTelemetry {
+    let (hardware, sensors) = {
+        let h = hub.0.lock().unwrap();
+        (h.hardware().clone(), h.sample())
+    };
+    let procs = hush::procs::snapshot();
+    let conflicts = hush::hardware::conflicting_tools(&procs);
+    let e = engine::engine(&app);
+    let bench = match e.bench.lock().unwrap().as_ref() {
+        Some(c) => c.snapshot(),
+        None => {
+            let found = hush::bench::find_presentmon().is_some();
+            hush::bench::BenchStatus {
+                state: if found { "idle" } else { "unavailable" }.into(),
+                pid: None,
+                presentmon_found: found,
+                stats: None,
+            }
+        }
+    };
+    let anti_cheat_games: Vec<String> = e
+        .st
+        .lock()
+        .unwrap()
+        .games
+        .iter()
+        .filter(|g| hush::hardware::has_anti_cheat(Path::new(&g.exe)))
+        .map(|g| g.name.clone())
+        .collect();
+    LiveTelemetry { hardware, sensors, bench, conflicts, anti_cheat_games }
+}
 
 fn base64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -446,6 +489,47 @@ fn tweak_set(app: AppHandle, id: String, on: bool) -> Res<()> {
     log(&app, "info", &format!("تغيّر إعداد دائم: {id} ← {}", if on { "مفعّل" } else { "مطفأ" }));
     Ok(())
 }
+#[tauri::command(async)]
+fn settings_advice(app: AppHandle, hub: tauri::State<'_, SensorsState>) -> Vec<hush::advisor::AdviceItem> {
+    let (hw, sensors) = {
+        let h = hub.0.lock().unwrap();
+        (h.hardware().clone(), h.sample())
+    };
+    let stats = engine::engine(&app).bench.lock().unwrap().as_ref().and_then(|c| c.snapshot().stats);
+    hush::advisor::advise_settings(&hw, &sensors, stats.as_ref())
+}
+
+#[tauri::command(async)]
+fn ab_evaluate(input: hush::advisor::AbInput) -> Res<hush::advisor::AbVerdict> {
+    hush::advisor::evaluate_ab(&input)
+}
+
+#[tauri::command(async)]
+fn gpu_capabilities() -> hush::gpu::GpuCapabilities {
+    hush::gpu::capabilities()
+}
+
+#[tauri::command(async)]
+fn game_profile_get(exe: String) -> hush::profiles::GameProfile {
+    hush::profiles::get(Path::new(&exe))
+}
+
+#[tauri::command(async)]
+fn game_profile_set(app: AppHandle, exe: String, profile: hush::profiles::GameProfile) -> Res<()> {
+    hush::profiles::save(Path::new(&exe), profile)?;
+    let _ = app.emit("changed", ());
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn revert_all(app: AppHandle) -> Res<()> {
+    engine::emergency_revert(&app, "أُرجع كل شيء بطلبك");
+    let _ = tweaks::restore_all();
+    log(&app, "info", "تم إرجاع كل إعدادات وضع اللعب والتحسينات إلى حالتها الأصلية");
+    let _ = app.emit("changed", ());
+    Ok(())
+}
+
 #[tauri::command(async)]
 fn tweaks_restore(app: AppHandle) -> Res<()> {
     tweaks::restore_all().map_err(|e| format!("لم تُسترجع كل القيم: {}", safe(&e)))?;
@@ -591,9 +675,25 @@ fn show(app: &AppHandle) {
             Some(w) => w,
             None => {
                 let Some(c) = app.config().app.windows.first().cloned() else { return };
-                match tauri::WebviewWindowBuilder::from_config(&app, &c).and_then(|b| b.build()) {
+                let built = tauri::WebviewWindowBuilder::from_config(&app, &c)
+                    .and_then(|b| b.visible(true).build())
+                    .or_else(|first_err| {
+                        // If WebView2's default data folder is locked (0x800700AA / ERROR_BUSY),
+                        // fall back to a per-process WebView2 folder so the UI always opens.
+                        let fallback = appdir()
+                            .unwrap_or_else(|_| std::env::temp_dir())
+                            .join(format!("wv2_{}", std::process::id()));
+                        let _ = fs::create_dir_all(&fallback);
+                        tauri::WebviewWindowBuilder::from_config(&app, &c)
+                            .and_then(|b| b.visible(true).data_directory(fallback).build())
+                            .map_err(|_| first_err)
+                    });
+                match built {
                     Ok(w) => w,
-                    Err(_) => return,
+                    Err(e) => {
+                        log(&app, "warn", &format!("تعذّر فتح النافذة: {e}"));
+                        return;
+                    }
                 }
             }
         };
@@ -612,6 +712,12 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "--guard") {
         if let Some(p) = args.get(2).and_then(|p| p.parse().ok()) {
             hisn::screen::guard(p);
+        }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "--boost-watchdog") {
+        if let Some(p) = args.get(2).and_then(|p| p.parse().ok()) {
+            hush::watchdog::run(p);
         }
         return;
     }
@@ -634,8 +740,9 @@ fn main() {
         .manage(protect::Core::default())
         .manage(update::Updates::default())
         .manage(ArtCache(Mutex::new(Default::default())))
+        .manage(SensorsState(Mutex::new(hush::sensors::SensorHub::new())))
         .invoke_handler(tauri::generate_handler![
-            snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, suggestion, tweaks_list, tweak_set, tweaks_restore, diagnose, categories, open_page, events, save_settings, clean_status, clean_run,
+            snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, gpu_capabilities, settings_advice, ab_evaluate, game_profile_get, game_profile_set, suggestion, tweaks_list, tweak_set, tweaks_restore, revert_all, diagnose, categories, open_page, events, save_settings, clean_status, clean_run, live_telemetry,
             protect::defender, protect::defender_update, protect::allowed_threats, protect::reveal, protect::open_security,
             protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, protect::zones, protect::zone_add, protect::zone_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated, system::sys_disable_startup, system::sys_unlock, sigdb::sigdb_update, update::update_check, update::update_install
         ])

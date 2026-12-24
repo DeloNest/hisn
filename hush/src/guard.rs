@@ -4,11 +4,14 @@
 //! allowlist, it is not a game, launcher, anti-cheat, driver helper or system process, and it does
 //! not live inside a game folder. When in doubt, it is refused. A test fails the build if
 //! `OpenProcess` appears in any other file.
-use crate::{procs::Proc, util::*};
+use crate::{hardware, procs::Proc, profiles::GamePriority, util::*};
 use std::path::PathBuf;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, FILETIME, HANDLE},
-    System::Threading::{GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_TERMINATE},
+    System::Threading::{
+        GetPriorityClass, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, SetPriorityClass, TerminateProcess, WaitForSingleObject,
+        ABOVE_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    },
 };
 
 pub struct Handle(HANDLE);
@@ -125,6 +128,87 @@ pub fn terminate(p: &Proc, expected: &std::path::Path, game_dirs: &[String]) -> 
         return Err("could not stop it".into());
     }
     Ok(())
+}
+
+/// Opens an offline, non-anti-cheat game process strictly to adjust its CPU priority class
+/// (Above Normal or High; NEVER Realtime). Refuses protected processes and any game with anti-cheat.
+pub fn open_game_priority(p: &Proc, expected_exe: &std::path::Path) -> Res<Handle> {
+    let lname = p.lname();
+    if p.pid <= 4 || p.pid == std::process::id() || protected(&lname) {
+        return Err("protected".into());
+    }
+    if hardware::has_anti_cheat(expected_exe) {
+        return Err("anti-cheat detected: monitor-only mode enforced".into());
+    }
+    let path = p.path.as_ref().ok_or("unknown path")?;
+    let key = path_key(path);
+    if key != path_key(expected_exe) {
+        return Err("not the game executable".into());
+    }
+    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    if key.starts_with(&dir_key(&PathBuf::from(windir))) {
+        return Err("Windows component".into());
+    }
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, 0, p.pid) };
+    if h.is_null() {
+        return Err("access denied".into());
+    }
+    let h = Handle(h);
+    if image_of(&h).map(|x| path_key(&x)) != Some(key) {
+        return Err("process changed".into());
+    }
+    Ok(h)
+}
+
+/// Applies AboveNormal or High priority (never Realtime). Returns the previous priority class.
+pub fn apply_game_priority(h: &Handle, level: GamePriority) -> Res<u32> {
+    let target = match level {
+        GamePriority::Default => return Err("default priority requested".into()),
+        GamePriority::AboveNormal => ABOVE_NORMAL_PRIORITY_CLASS,
+        GamePriority::High => HIGH_PRIORITY_CLASS,
+    };
+    let prev = unsafe { GetPriorityClass(h.0) };
+    if prev == 0 {
+        return Err("could not read priority".into());
+    }
+    if prev == target {
+        return Ok(prev);
+    }
+    if unsafe { SetPriorityClass(h.0, target) } == 0 {
+        return Err("could not set priority".into());
+    }
+    Ok(prev)
+}
+
+/// Restores a game process's original priority class if it still matches `created`.
+pub fn restore_game_priority(p: &Proc, created_time: u64, orig_prior: u32) -> bool {
+    if p.pid <= 4 || p.pid == std::process::id() || protected(&p.lname()) || orig_prior == 0 {
+        return false;
+    }
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, 0, p.pid) };
+    if h.is_null() {
+        return false;
+    }
+    let h = Handle(h);
+    if created(&h).ok() != Some(created_time) {
+        return false;
+    }
+    unsafe { SetPriorityClass(h.0, orig_prior) != 0 }
+}
+
+/// Blocks until `pid` exits. Used solely by the standalone boost watchdog to restore
+/// journaled settings if the main Hisn process is forcefully terminated.
+pub fn wait_exit(pid: u32) -> bool {
+    if pid <= 4 {
+        return false;
+    }
+    let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if h.is_null() {
+        return true; // Already exited or inaccessible
+    }
+    let h = Handle(h);
+    unsafe { WaitForSingleObject(h.0, INFINITE) };
+    true
 }
 
 fn image_of(h: &Handle) -> Option<PathBuf> {

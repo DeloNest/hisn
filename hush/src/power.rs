@@ -113,6 +113,22 @@ pub fn boost() -> Res<Option<Saved>> {
     }
 }
 
+/// Switches to the Windows "High Performance" power plan during gaming if currently on
+/// Balanced or Power Saver, falling back to Best Performance overlay on Modern Standby PCs.
+pub fn boost_high_performance() -> Res<Option<Saved>> {
+    let a = active().ok_or("power plan is not readable")?;
+    match a {
+        BALANCED | SAVER => {
+            if set_active(HIGH).is_ok() {
+                return Ok(Some(Saved { scheme: Some(hex(a)), overlay: None }));
+            }
+            // Modern Standby systems may not have the High Performance GUID; fall back cleanly.
+            boost()
+        }
+        _ => Ok(None),
+    }
+}
+
 pub fn restore(s: &Saved) -> Res<()> {
     let mut r = Ok(());
     if let Some(o) = s.overlay.as_deref().and_then(unhex) {
@@ -122,7 +138,7 @@ pub fn restore(s: &Saved) -> Res<()> {
         }
     }
     if let Some(p) = s.scheme.as_deref().and_then(unhex) {
-        if active() == Some(BALANCED) {
+        if active() == Some(BALANCED) || active() == Some(HIGH) {
             r = r.and(set_active(p));
         }
     }

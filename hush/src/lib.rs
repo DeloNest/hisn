@@ -5,17 +5,25 @@
 //! Hard rule: nothing here opens, reads or changes a game or anti-cheat process.
 //! Processes are listed from the kernel's process list, and the only call that opens
 //! another process lives in `guard.rs`, behind an allowlist of ordinary background apps.
+pub mod advisor;
+pub mod bench;
 pub mod clean;
 pub mod diag;
+pub mod fans;
 pub mod games;
+pub mod gpu;
 pub mod guard;
+pub mod hardware;
 pub mod icon;
 pub mod journal;
 pub mod perf;
 pub mod power;
 pub mod procs;
+pub mod profiles;
 pub mod reg;
+pub mod sensors;
 pub mod throttle;
 pub mod tweaks;
 pub mod util;
+pub mod watchdog;
 pub mod window;
