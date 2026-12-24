@@ -504,6 +504,31 @@ fn ab_evaluate(input: hush::advisor::AbInput) -> Res<hush::advisor::AbVerdict> {
     hush::advisor::evaluate_ab(&input)
 }
 
+#[derive(Serialize)]
+struct BoostToolsStatus {
+    gpu: hush::gpu::GpuCapabilities,
+    fancontrol_found: bool,
+    presentmon_found: bool,
+    tools_dir: String,
+}
+
+#[tauri::command(async)]
+fn boost_tools_status() -> BoostToolsStatus {
+    let tools_dir = appdir()
+        .map(|d| {
+            let t = d.join("tools");
+            let _ = fs::create_dir_all(&t);
+            t.to_string_lossy().to_string()
+        })
+        .unwrap_or_default();
+    BoostToolsStatus {
+        gpu: hush::gpu::capabilities(),
+        fancontrol_found: hush::fans::find_fancontrol().is_some(),
+        presentmon_found: hush::bench::find_presentmon().is_some(),
+        tools_dir,
+    }
+}
+
 #[tauri::command(async)]
 fn gpu_capabilities() -> hush::gpu::GpuCapabilities {
     hush::gpu::capabilities()
@@ -742,7 +767,7 @@ fn main() {
         .manage(ArtCache(Mutex::new(Default::default())))
         .manage(SensorsState(Mutex::new(hush::sensors::SensorHub::new())))
         .invoke_handler(tauri::generate_handler![
-            snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, gpu_capabilities, settings_advice, ab_evaluate, game_profile_get, game_profile_set, suggestion, tweaks_list, tweak_set, tweaks_restore, revert_all, diagnose, categories, open_page, events, save_settings, clean_status, clean_run, live_telemetry,
+            snapshot, boost, prog_icon, games, game_add, game_play, game_art, game_hide, game_reveal, game_remove, boost_tools_status, gpu_capabilities, settings_advice, ab_evaluate, game_profile_get, game_profile_set, suggestion, tweaks_list, tweak_set, tweaks_restore, revert_all, diagnose, categories, open_page, events, save_settings, clean_status, clean_run, live_telemetry,
             protect::defender, protect::defender_update, protect::allowed_threats, protect::reveal, protect::open_security,
             protect::programs, protect::set_perm, protect::launch, protect::stop, protect::enter_screen, protect::q_restore, protect::q_delete, protect::q_add, protect::containers_clean, protect::prog_add, protect::prog_remove, protect::zones, protect::zone_add, protect::zone_remove, system::sys_scan, system::sys_trust, system::sys_restart_isolated, system::sys_disable_startup, system::sys_unlock, sigdb::sigdb_update, update::update_check, update::update_install
         ])

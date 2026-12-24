@@ -89,7 +89,7 @@ async function go(p) {
 }
 
 /* ---------- protection (from Hisn) ---------- */
-let progs = [], zones = [], tele = null, advice = [], def, defAge = null, allowed = [];
+let progs = [], zones = [], tele = null, advice = [], boostTools = null, abResult = null, def, defAge = null, allowed = [];
 const base = (p) => p.split("\\").pop();
 const tr = (r) => r.startsWith("Defender:") ? "كشفه Defender: " + r.slice(9).trim()
   : r.includes("double extension") ? "برنامج متنكر كمستند"
@@ -541,9 +541,72 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(
 document.querySelector("main").addEventListener("scroll", closeMenu);
 window.addEventListener("blur", closeMenu);
 
+async function openProfileDialog(g) {
+  let p;
+  try { p = await invoke("game_profile_get", { exe: g.path }); }
+  catch (e) { toast(String(e)); return; }
+  const dlg = el("dialog", { class: "dlg", style: "max-width:480px;width:92%" });
+  const sel = (opts, val, disabled = false) => {
+    const s = el("select", { style: "padding:6px 10px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--line)", disabled },
+      ...opts.map(([v, t]) => { const o = el("option", { value: v }, t); if (String(v) === String(val)) o.selected = true; return o; }));
+    return s;
+  };
+  const sPower = sel([["high_performance", "High Performance (أثناء اللعب)"], ["overlay_best", "Best Performance Overlay"], ["none", "بدون تغيير"]], p.power);
+  const sPrio = sel([["default", "افتراضي"], ["above_normal", "أعلى من العادي (Above Normal)"], ["high", "عالية (High)"]], p.priority, p.monitor_only);
+  const sGpu = sel([["stock", "افتراضي (Stock)"], ["quiet", "هادئ (Quiet -80%)"], ["balanced", "متوازن (Balanced)"], ["max_perf", "أقصى أداء ضمن المصنع (MaxPerf)"]], p.gpu_mode || "stock", p.monitor_only);
+  const sAb = sel([["", "بدون"], ["1", "Profile 1"], ["2", "Profile 2"], ["3", "Profile 3"], ["4", "Profile 4"], ["5", "Profile 5"]], p.gpu_profile ?? "", p.monitor_only);
+  const sAbRes = sel([["1", "Profile 1"], ["2", "Profile 2"], ["3", "Profile 3"], ["4", "Profile 4"], ["5", "Profile 5"]], p.afterburner_restore_slot || 1, p.monitor_only);
+  const iFan = el("input", { type: "text", value: p.fan_profile || "", placeholder: "مثلاً: Gaming.json", style: "padding:6px 10px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--line);width:150px" });
+  let throttleBg = p.throttle_bg !== false;
+  const r = p.last_report;
+  const repLine = r ? [
+    `المدة ${Math.round((r.duration_s || 0) / 60)} د`,
+    r.avg_fps != null && `متوسط ${r.avg_fps.toFixed(0)} FPS`,
+    r.low_1_pct_fps != null && `1% Low: ${r.low_1_pct_fps.toFixed(0)}`,
+    r.max_gpu_temp_c != null && `أعلى حرارة كرت ${r.max_gpu_temp_c}°C`,
+  ].filter(Boolean).join(" · ") : null;
+
+  dlg.append(
+    el("div", { class: "t1", dir: "auto", style: "margin-bottom:4px" }, "بروفايل اللعبة: " + g.name),
+    p.monitor_only && el("div", { class: "sub", style: "color:var(--warn);margin-bottom:8px" }, "تم اكتشاف Anti-Cheat — وضع المراقبة فقط مفعّل تلقائياً لحماية حسابك."),
+    repLine && el("div", { class: "sub", style: "margin-bottom:10px" }, "آخر جلسة: " + repLine),
+    group(
+      row("power", "خطة الطاقة أثناء اللعب", null, sPower),
+      row("gauge", "أولوية اللعبة", p.monitor_only ? "مغلق لحماية Anti-Cheat" : "للألعاب الأوفلاين فقط (لا يستخدم Realtime)", sPrio),
+      row("speed", "تخفيف برامج الخلفية", "EcoQoS + أولوية منخفضة للقرص والذاكرة", sw("تخفيف الخلفية", throttleBg, (v) => { throttleBg = v; })),
+      row("gpu", "وضع كرت الشاشة (NVML)", "ضمن حدود الطاقة المصنعية فقط", sGpu),
+      row("gpu", "بروفايل MSI Afterburner", "يُطبّق عند التشغيل ويُرجع بعد اللعب", el("div", { class: "row tight" }, sAb, el("span", { class: "sub" }, "رجوع:"), sAbRes)),
+      row("speed", "بروفايل FanControl", "اسم ملف الإعداد في FanControl", iFan),
+    ),
+    el("div", { class: "row", style: "justify-content:flex-end;margin-top:14px;gap:8px" },
+      btn("b", null, "إلغاء", () => { dlg.close(); dlg.remove(); }),
+      btn("p", null, "حفظ البروفايل", async () => {
+        const next = {
+          monitor_only: p.monitor_only,
+          priority: sPrio.value,
+          power: sPower.value,
+          throttle_bg: throttleBg,
+          gpu_profile: sAb.value ? Number(sAb.value) : null,
+          afterburner_restore_slot: Number(sAbRes.value) || 1,
+          gpu_mode: sGpu.value,
+          fan_profile: iFan.value.trim() || null,
+          last_report: p.last_report || null,
+        };
+        try {
+          await invoke("game_profile_set", { exe: g.path, profile: next });
+          toast("حُفظ بروفايل " + g.name);
+          dlg.close(); dlg.remove();
+        } catch (e) { toast(String(e)); }
+      })),
+  );
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 function gameMenu(g, anchor) {
   const where = srcName[g.source] || "مجلد ألعاب";
   menu(anchor, el("div", { class: "mh" }, el("div", { class: "t1", dir: "auto" }, g.name), el("div", { class: "sub" }, where), el("span", { class: "sub path", title: g.path }, g.path)), [
+    ["set", "بروفايل وإعدادات اللعبة", () => openProfileDialog(g)],
     ["open", "فتح مجلد اللعبة", () => call("game_reveal", { id: g.id })],
     !g.custom && ["eyeoff", "إخفاء من القائمة", () => call("game_hide", { id: g.id, hidden: true }, "أُخفيت " + g.name + ". لن يتفعّل وضع اللعب معها تلقائياً.")],
     g.custom && ["del", "إزالة من القائمة", async () => { if (await ask("إزالة اللعبة؟", g.name + "\nتُزال من القائمة فقط، ولا يُحذف شيء من جهازك.", "إزالة")) call("game_remove", { path: g.id }); }, true],
@@ -552,10 +615,11 @@ function gameMenu(g, anchor) {
 function tile(g) {
   const busy = g.running || g.starting;
   const more = icon("more", "خيارات " + g.name, (e) => gameMenu(g, e.currentTarget));
+  const prof = icon("set", "بروفايل " + g.name, () => openProfileDialog(g));
   return el("div", { class: "tile" + (g.running ? " live" : ""), oncontextmenu: (e) => { e.preventDefault(); gameMenu(g, more); } }, cover(g),
     el("div", { class: "meta" }, el("div", { class: "name", dir: "auto", title: g.name }, g.name), el("div", { class: "sub" }, srcName[g.source] || "مجلد ألعاب"),
       el("div", { class: "acts" },
-        btn("p", busy ? null : "play", g.running ? "تعمل" : g.starting ? "يبدأ…" : "تشغيل", () => play(g), { disabled: busy || !g.playable }), more)));
+        btn("p", busy ? null : "play", g.running ? "تعمل" : g.starting ? "يبدأ…" : "تشغيل", () => play(g), { disabled: busy || !g.playable }), prof, more)));
 }
 /* Launchers get their own tab; folders and added games share "أخرى". */
 const tabOf = (g) => (g.source === "folder" || g.source === "custom" ? "other" : g.source);
@@ -619,11 +683,58 @@ function cleanSection() {
   ];
 }
 
+function boostToolsSection() {
+  if (!boostTools) return [];
+  const g = boostTools.gpu;
+  const nvmlDesc = g.nvml_available
+    ? `${g.gpu_name || "NVIDIA"} · حدود المصنع: ${g.min_power_w ? Math.round(g.min_power_w) : "?"}–${g.max_power_w ? Math.round(g.max_power_w) : "?"}W (الافتراضي ${g.default_power_w ? Math.round(g.default_power_w) : "?"}W)`
+    : "غير متاح (يتطلب كرت NVIDIA)";
+  const abDesc = g.afterburner_path ? "مثبّت وجاهز للتبديل التلقائي من بروفايل كل لعبة" : "غير مثبّت (اختياري)";
+  const fanDesc = boostTools.fancontrol_found
+    ? "FanControl مثبّت · المنحنى الافتراضي: 50°→40%، 65°→70%، 75°→100% والمضخة 100%"
+    : "FanControl غير مثبّت · يمكنك تثبيته للتحكم بالبروفايلات من صفحة الألعاب";
+  const pmDesc = boostTools.presentmon_found
+    ? "مثبّت وجاهز لقياس FPS و 1% Low بدون أي حقن"
+    : "ضع PresentMon.exe داخل مجلد الأدوات لتفعيل قياس FPS و 1% Low تلقائياً";
+
+  const mkNum = (ph) => el("input", { type: "number", step: "0.1", placeholder: ph, style: "width:78px;padding:5px 8px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--line)" });
+  const bInputs = [0, 1, 2].map(() => [mkNum("FPS"), mkNum("1% Low")]);
+  const cInputs = [0, 1, 2].map(() => [mkNum("FPS"), mkNum("1% Low")]);
+  const runAb = async () => {
+    const parse = (arr) => arr.map(([a, b]) => ({ avg_fps: Number(a.value), low_1_pct_fps: Number(b.value) })).filter((x) => x.avg_fps > 0 && x.low_1_pct_fps > 0);
+    try {
+      abResult = await invoke("ab_evaluate", { input: { baseline: parse(bInputs), candidate: parse(cInputs) } });
+      refresh();
+    } catch (e) { toast(String(e)); }
+  };
+
+  return [
+    el("h2", {}, "أدوات Game Boost المتقدمة"),
+    group(
+      row("gpu", "كرت الشاشة (NVML)", nvmlDesc, g.nvml_available ? badge("ok", "مدعوم") : badge("off", "غير متاح")),
+      row("gpu", "MSI Afterburner", abDesc, g.afterburner_path ? badge("ok", "متصل") : badge("off", "غير مثبّت")),
+      row("speed", "التبريد والمراوح", fanDesc, boostTools.fancontrol_found ? badge("ok", "متصل") : badge("off", "BIOS Auto")),
+      row("game", "قياس الإطارات (PresentMon)", pmDesc,
+        boostTools.presentmon_found ? badge("ok", "جاهز") : btn("b", "open", "فتح مجلد الأدوات", () => call("reveal", { path: boostTools.tools_dir }))),
+    ),
+    el("div", { class: "card only", style: "margin-top:12px" }, exp("ablab", "مختبر A/B (تحقق إحصائي قبل وبعد — 3 قياسات)",
+      el("div", { style: "padding:12px 16px;display:grid;gap:8px" },
+        el("div", { class: "sub" }, "أدخل 3 قياسات قبل التعديل و3 بعد التعديل؛ يُبقي حصن الخيار فقط إذا كان التحسّن أكبر من تذبذب القياس."),
+        el("div", { class: "row tight", style: "gap:6px;flex-wrap:wrap" }, el("strong", { style: "min-width:52px" }, "قبل:"), ...bInputs.flatMap(([a, b], i) => [el("span", { class: "sub" }, `#${i + 1}`), a, b])),
+        el("div", { class: "row tight", style: "gap:6px;flex-wrap:wrap" }, el("strong", { style: "min-width:52px" }, "بعد:"), ...cInputs.flatMap(([a, b], i) => [el("span", { class: "sub" }, `#${i + 1}`), a, b])),
+        el("div", { class: "row", style: "margin-top:4px;gap:10px;align-items:center" },
+          btn("p", "scan", "تحليل النتيجة", runAb),
+          abResult && badge(abResult.keep ? "ok" : "warn", abResult.keep ? "موصى بالإبقاء" : "لا يُفعّل")),
+        abResult && el("div", { class: "sub" }, abResult.reason)))),
+  ];
+}
+
 function tune() {
   const head = el("h1", { class: "top" }, "التحسينات");
   if (!facts || !tw) return [head, el("div", { class: "prog" })];
   const [list, changed] = tw;
-  return [head, el("div", { class: "h2", style: "margin-top:0" }, el("h2", {}, "فحص الجهاز"), icon("scan", "فحص من جديد", async () => { facts = await invoke("diagnose"); refresh(); })),
+  return [head, ...boostToolsSection(),
+    el("div", { class: "h2" }, el("h2", {}, "فحص الجهاز"), icon("scan", "فحص من جديد", async () => { facts = await invoke("diagnose"); boostTools = await invoke("boost_tools_status").catch(() => boostTools); refresh(); })),
     group(...checks().sort((a, b) => ["warn", "info", "ok"].indexOf(a[0]) - ["warn", "info", "ok"].indexOf(b[0])).map(checkRow)),
     ...cleanSection(),
     el("h2", {}, "إعدادات دائمة"),
@@ -739,7 +850,7 @@ async function refresh(full) {
     if (page === "games") loads.push(invoke("games", { rescan: false }).then((x) => (gamesList = x)));
     if (page === "tune" || (page === "home" && (full || !facts))) loads.push(invoke("diagnose").then((x) => (facts = x)));
     if (page === "tune") loads.push(invoke("tweaks_list").then((x) => (tw = x)));
-    if (page === "tune" && (full || !cleanInfo)) loads.push(invoke("clean_status").then((x) => (cleanInfo = x)));
+    if (page === "tune" && (full || !cleanInfo)) loads.push(invoke("clean_status").then((x) => (cleanInfo = x)), invoke("boost_tools_status").then((x) => (boostTools = x)).catch(() => {}));
     if (page === "act") loads.push(invoke("events").then((x) => (evs = x)));
     if (page === "home") loads.push(invoke("live_telemetry").then((x) => (tele = x)).catch(() => {}), invoke("settings_advice").then((x) => (advice = x)).catch(() => {}));
     if (page === "apps") loads.push(invoke("programs").then((x) => (progs = x)), invoke("zones").then((x) => (zones = x)));
