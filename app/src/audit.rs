@@ -123,7 +123,7 @@ fn tasks() -> Vec<Startup> {
 
 /// Everything set to start with Windows. Tasks cost a PowerShell call, so they are optional.
 pub fn startups(with_tasks: bool) -> Vec<Startup> {
-    use hush::reg::{values, HKCU, HKLM};
+    use hisn::reg::{values, HKCU, HKLM};
     let mut out = vec![];
     for (root, sub, src) in [(HKCU, RUN, "run_user"), (HKCU, RUN_ONCE, "run_user"), (HKLM, RUN, "run_machine"), (HKLM, RUN_ONCE, "run_machine"), (HKLM, RUN_WOW, "run_machine")] {
         for (name, cmd) in values(root, sub) {
@@ -158,7 +158,7 @@ pub fn startups(with_tasks: bool) -> Vec<Startup> {
 
 /// Cheap identities for change detection: registry and folders only.
 pub fn startup_ids() -> Vec<String> {
-    use hush::reg::{values, HKCU, HKLM};
+    use hisn::reg::{values, HKCU, HKLM};
     let mut ids = vec![];
     for (root, sub, src) in [(HKCU, RUN, "run_user"), (HKCU, RUN_ONCE, "run_user"), (HKLM, RUN, "run_machine"), (HKLM, RUN_ONCE, "run_machine"), (HKLM, RUN_WOW, "run_machine")] {
         for (name, _) in values(root, sub) {
@@ -178,8 +178,8 @@ pub fn startup_ids() -> Vec<String> {
 /// Folders anyone (or any program) can write to without asking. Installed software lives
 /// elsewhere; per-user installs under AppData\Local\Programs are left out on purpose.
 fn writable(p: &Path) -> bool {
-    let k = hush::util::dir_key(p);
-    let starts = |d: PathBuf| !d.as_os_str().is_empty() && k.starts_with(&hush::util::dir_key(&d));
+    let k = hisn::util::dir_key(p);
+    let starts = |d: PathBuf| !d.as_os_str().is_empty() && k.starts_with(&hisn::util::dir_key(&d));
     let local = env("LOCALAPPDATA");
     if starts(local.join("Programs")) || starts(local.join(r"Microsoft\WindowsApps")) {
         return false;
@@ -187,9 +187,9 @@ fn writable(p: &Path) -> bool {
     starts(env("APPDATA")) || starts(local) || starts(env("TEMP")) || starts(env("ProgramData")) || starts(env("PUBLIC")) || starts(env("USERPROFILE").join("Downloads"))
 }
 fn in_temp(p: &Path) -> bool {
-    let k = hush::util::dir_key(p);
+    let k = hisn::util::dir_key(p);
     let t = env("TEMP");
-    (!t.as_os_str().is_empty() && k.starts_with(&hush::util::dir_key(&t))) || k.contains(r"\windows\temp\")
+    (!t.as_os_str().is_empty() && k.starts_with(&hisn::util::dir_key(&t))) || k.contains(r"\windows\temp\")
 }
 
 /// Warning signs of one startup entry; empty when it looks ordinary.
@@ -218,8 +218,8 @@ pub fn judge(s: &Startup) -> Vec<String> {
             if !exe.exists() {
                 return r;
             }
-            // Our own earlier builds (Hisn, Hush) are unsigned local installs.
-            if ["hisn-app.exe", "hush-app.exe", "hisnhush-app.exe"].contains(&host.as_str()) {
+            // Our own builds (Hisn, Hush) are unsigned local installs.
+            if ["hisn-app.exe", "hush-app.exe", "hisnhush-app.exe", "hisn.exe", "hush.exe"].contains(&host.as_str()) {
                 return r;
             }
             if in_temp(exe) {
@@ -242,15 +242,15 @@ pub fn odd_processes() -> Vec<(PathBuf, Vec<String>)> {
     let seen = g.get_or_insert_with(HashMap::new);
     let me = std::env::current_exe().ok();
     let mut out = vec![];
-    for p in hush::procs::snapshot() {
+    for p in hisn::procs::snapshot() {
         let lname = p.lname();
         let Some(path) = p.path else { continue };
-        if Some(&path) == me.as_ref() || hush::guard::protected(&lname) {
+        if Some(&path) == me.as_ref() || hisn::proc_guard::protected(&lname) {
             continue;
         }
         let odd = *seen.entry(path.clone()).or_insert_with(|| {
-            let k = hush::util::dir_key(&path);
-            let risky = in_temp(&path) || k.starts_with(&hush::util::dir_key(&env("USERPROFILE").join("Downloads"))) || k.starts_with(&hush::util::dir_key(&env("PUBLIC")));
+            let k = hisn::util::dir_key(&path);
+            let risky = in_temp(&path) || k.starts_with(&hisn::util::dir_key(&env("USERPROFILE").join("Downloads"))) || k.starts_with(&hisn::util::dir_key(&env("PUBLIC")));
             risky && path.is_file() && trust(&path) != 0
         });
         if odd && !out.iter().any(|(x, _): &(PathBuf, Vec<String>)| *x == path) {
@@ -294,8 +294,8 @@ pub fn disable(s: &Startup) -> Result<String, String> {
     match s.source {
         "run_user" => {
             for sub in [RUN, RUN_ONCE] {
-                if hush::reg::values(hush::reg::HKCU, sub).iter().any(|(n, _)| *n == s.name) {
-                    hush::reg::delete(sub, &s.name)?;
+                if hisn::reg::values(hisn::reg::HKCU, sub).iter().any(|(n, _)| *n == s.name) {
+                    hisn::reg::delete(sub, &s.name)?;
                 }
             }
             Ok("أُزيل من بدء التشغيل.".into())

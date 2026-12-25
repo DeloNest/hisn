@@ -1,6 +1,6 @@
 {
   "productName": "Hisn",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "identifier": "local.hisn.app",
   "build": {
     "frontendDist": "ui"
@@ -42,7 +42,7 @@
       "icons/icon.png"
     ],
     "publisher": "Hisn",
-    "shortDescription": "Protects your PC from untrusted programs and gets it out of the way while you play",
+    "shortDescription": "Protects your PC from untrusted programs with AppContainer isolation, scanning, and encrypted quarantine",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

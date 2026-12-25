@@ -1,7 +1,7 @@
 use crate::util::*;
 use std::path::{Path, PathBuf};
 
-const GAME_DIRS: &[&str] = &[
+pub const GAME_DIRS: &[&str] = &[
     "steam", "steamapps", "steamlibrary", "riot games", "epic games", "battle.net", "easyanticheat",
     "easyanticheat_eos", "battleye", "ea games", "xboxgames", "ubisoft", "faceit",
 ];

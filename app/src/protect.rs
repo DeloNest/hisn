@@ -92,7 +92,7 @@ struct RunView {
     net: bool,
     private: bool,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub struct View {
     quarantine: Vec<quarantine::Item>,
     running: Vec<RunView>,

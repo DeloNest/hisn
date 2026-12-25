@@ -1,7 +1,7 @@
 //! Updates from GitHub Releases. The updater only installs files signed with the project's key,
 //! and only newer versions.
-use crate::{engine, log, safe, settings};
-use hush::util::Res;
+use crate::{log, safe, settings};
+use hisn::util::Res;
 use serde::Serialize;
 use std::{
     sync::{atomic::{AtomicBool, Ordering}, Mutex},
@@ -51,7 +51,7 @@ async fn look(app: &AppHandle) -> Res<bool> {
 
 /// Installing closes Hisn, which ends game mode and isolated programs; never in the middle of either.
 fn playing(app: &AppHandle) -> bool {
-    engine::engine(app).st.lock().unwrap().j.active
+    crate::system::gaming(app)
 }
 
 async fn install(app: &AppHandle) -> Res<()> {
@@ -72,8 +72,6 @@ async fn install(app: &AppHandle) -> Res<()> {
         Err(e) => Err(format!("لم يُثبّت التحديث: {}", safe(&e.to_string()))),
         Ok(_) if playing(app) => Err("بدأت لعبة أثناء التنزيل. حدّث بعد أن تنتهي.".into()),
         Ok(b) => {
-            // The installer replaces Hisn; put Windows back first.
-            engine::shutdown(app);
             up.install(b).map_err(|e| format!("لم يُثبّت التحديث: {}", safe(&e.to_string())))
         }
     };

@@ -4,7 +4,7 @@
 //! costs disk space, not memory.
 use crate::{appdir, log, safe};
 use hisn::util::*;
-use hush::util::now;
+use hisn::util::now;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use std::{

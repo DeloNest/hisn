@@ -1,8 +1,7 @@
 //! Whole-PC protection: a scan of every drive (first run, and on demand) and automatic
 //! watching of new programs. No folders to pick. Game folders are never touched.
-use crate::{appdir, engine, list, log_at as log, safe, settings};
+use crate::{appdir, log_at as log, safe, settings};
 use hisn::{quarantine, scan::{self, Verdict, PROXY}, util::*};
-use hush::util::now;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -109,7 +108,7 @@ pub struct View {
 }
 pub fn view() -> View {
     let s = load();
-    let running: Vec<String> = hush::procs::snapshot().into_iter().filter_map(|p| p.path.map(|x| key(&x))).collect();
+    let running: Vec<String> = hisn::procs::snapshot().into_iter().filter_map(|p| p.path.map(|x| key(&x))).collect();
     let items = s
         .items
         .iter()
@@ -163,17 +162,12 @@ fn skip_dirs(_app: &AppHandle) -> Vec<String> {
     // Only skip Hisn's own state/data folders; never exempt game folders from security scanning.
     let mut d = vec![];
     for p in [state().ok(), appdir().ok()].into_iter().flatten() {
-        d.push(hush::util::dir_key(&p));
+        d.push(hisn::util::dir_key(&p));
     }
     d
 }
-fn game_skip_dirs(app: &AppHandle) -> Vec<String> {
-    let e = engine::engine(app);
-    let d = engine::game_dirs(&e.lib.lock().unwrap(), &list());
-    d
-}
 fn skipped(p: &Path, games: &[String]) -> bool {
-    let k = hush::util::dir_key(p);
+    let k = hisn::util::dir_key(p);
     if games.iter().any(|g| k.starts_with(g.as_str())) {
         return true;
     }
@@ -267,8 +261,22 @@ fn quick_scan() -> Res<Vec<(PathBuf, String)>> {
     Ok(hits)
 }
 
-pub fn gaming(app: &AppHandle) -> bool {
-    engine::engine(app).st.lock().unwrap().j.active
+/// Lightweight fullscreen / game detection so heavy scans pause while a fullscreen game runs.
+pub fn gaming(_app: &AppHandle) -> bool {
+    hisn::util::fullscreen_active()
+}
+
+/// Independent ~60s background scheduler for Hisn jobs: weekly full scan, persistence watching,
+/// and daily VirusShare signature updates.
+pub fn start_scheduler(app: AppHandle) {
+    std::thread::spawn(move || {
+        loop {
+            auto_scan(&app);
+            watch_persistence(&app);
+            crate::sigdb::auto_update(&app);
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+    });
 }
 /// A full scan once a week, never while playing. Checked about once a minute.
 pub fn auto_scan(app: &AppHandle) {
@@ -724,10 +732,9 @@ pub fn sys_restart_isolated(app: AppHandle, path: String) -> Res<()> {
     if !flagged(&p) {
         return Err("هذا الخيار للملفات المشبوهة فقط.".into());
     }
-    let dirs = game_skip_dirs(&app);
     let mut stopped = 0;
-    for pr in hush::procs::snapshot().iter().filter(|x| x.path.as_ref().is_some_and(|y| key(y) == key(&p))) {
-        match hush::guard::terminate(pr, &p, &dirs) {
+    for pr in hisn::procs::snapshot().iter().filter(|x| x.path.as_ref().is_some_and(|y| key(y) == key(&p))) {
+        match hisn::proc_guard::terminate(pr, &p) {
             Ok(()) => stopped += 1,
             Err(e) => return Err(if e.contains("access denied") { "تعذّر إيقافه: يعمل بصلاحيات أعلى. أغلقه بنفسك ثم شغّله معزولاً.".into() } else { format!("رفضنا إيقافه حمايةً للنظام أو للألعاب ({e}).") }),
         }
@@ -745,15 +752,15 @@ pub fn register_menu() {
     let Ok(me) = std::env::current_exe() else { return };
     let me = me.to_string_lossy().to_string();
     // Locked programs (.hisn) open in Hisn, isolated. Per user, no administrator rights.
-    let _ = hush::reg::set_string(r"Software\Classes\.hisn", "", "Hisn.Locked");
-    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked", "", "برنامج مقفل بحصن");
-    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked\DefaultIcon", "", &format!("\"{me}\",0"));
-    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked\shell\open", "", "تشغيل معزول في حصن");
-    let _ = hush::reg::set_string(r"Software\Classes\Hisn.Locked\shell\open\command", "", &format!("\"{me}\" --isolate \"%1\""));
+    let _ = hisn::reg::set_string(r"Software\Classes\.hisn", "", "Hisn.Locked");
+    let _ = hisn::reg::set_string(r"Software\Classes\Hisn.Locked", "", "برنامج مقفل بحصن");
+    let _ = hisn::reg::set_string(r"Software\Classes\Hisn.Locked\DefaultIcon", "", &format!("\"{me}\",0"));
+    let _ = hisn::reg::set_string(r"Software\Classes\Hisn.Locked\shell\open", "", "تشغيل معزول في حصن");
+    let _ = hisn::reg::set_string(r"Software\Classes\Hisn.Locked\shell\open\command", "", &format!("\"{me}\" --isolate \"%1\""));
     let k = r"Software\Classes\exefile\shell\HisnIsolate";
-    let _ = hush::reg::set_string(k, "MUIVerb", "تشغيل معزول في حصن");
-    let _ = hush::reg::set_string(k, "Icon", &me);
-    let _ = hush::reg::set_string(&format!(r"{k}\command"), "", &format!("\"{me}\" --isolate \"%1\""));
+    let _ = hisn::reg::set_string(k, "MUIVerb", "تشغيل معزول في حصن");
+    let _ = hisn::reg::set_string(k, "Icon", &me);
+    let _ = hisn::reg::set_string(&format!(r"{k}\command"), "", &format!("\"{me}\" --isolate \"%1\""));
 }
 pub fn isolate_arg(app: &AppHandle, args: &[String]) {
     if let Some(i) = args.iter().position(|a| a == "--isolate") {

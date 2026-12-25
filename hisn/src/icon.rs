@@ -31,7 +31,7 @@ fn pixels(bmp: windows_sys::Win32::Graphics::Gdi::HBITMAP) -> Option<(u32, u32, 
 pub fn png(exe: &Path, size: i32) -> Option<Vec<u8>> {
     let mut hicon: HICON = null_mut();
     let mut id = 0u32;
-    let n = unsafe { PrivateExtractIconsW(wide(&exe.to_string_lossy()).as_ptr(), 0, size, size, &mut hicon, &mut id, 1, 0) };
+    let n = unsafe { PrivateExtractIconsW(wide(exe).as_ptr(), 0, size, size, &mut hicon, &mut id, 1, 0) };
     if n == 0 || n == u32::MAX || hicon.is_null() {
         return None;
     }

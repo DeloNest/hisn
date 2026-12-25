@@ -38,7 +38,7 @@ pub fn scan(target: &Path) -> Res<Report> {
             r.findings.push(Finding { path: f, verdict, reasons });
         }
     }
-    r.findings.sort_by(|a, b| b.verdict.cmp(&a.verdict));
+    r.findings.sort_by_key(|a| std::cmp::Reverse(a.verdict));
     Ok(r)
 }
 

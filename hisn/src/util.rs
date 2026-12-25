@@ -78,3 +78,37 @@ pub fn lock() -> std::sync::MutexGuard<'static, ()> {
     static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
     L.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub fn path_key(p: &Path) -> String {
+    p.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+pub fn dir_key(p: &Path) -> String {
+    let mut k = path_key(p);
+    if !k.ends_with('\\') {
+        k.push('\\');
+    }
+    k
+}
+
+pub fn from_wide(b: &[u16]) -> String {
+    let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    String::from_utf16_lossy(&b[..n])
+}
+
+/// Lightweight fullscreen / D3D game detection via SHQueryUserNotificationState.
+/// Returns true when a fullscreen app or D3D game is active (QUNS_BUSY = 2, QUNS_RUNNING_D3D_FULL_SCREEN = 3).
+pub fn fullscreen_active() -> bool {
+    use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN};
+    let mut state = 0i32;
+    if unsafe { SHQueryUserNotificationState(&mut state) } != 0 {
+        return false;
+    }
+    state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN
+}
